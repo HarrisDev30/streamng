@@ -162,7 +162,7 @@ void mic_mix_reset(mic_mix_t *m) {
   m->voice_raw = m->hold = 0;
   m->duck = 1.0f;
   m->game_g = m->game_off ? 0.0f : 1.0f;
-  m->gfade = expf(-1000.0f / (50.0f * SR));
+  m->gfade = expf(-1000.0f / (150.0f * SR)); /* game off/on: about as quick as a transition fade */
   m->cancel_db = 40.0f;
   m->fallback = 0;
   m->off = 0;

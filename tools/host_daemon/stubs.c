@@ -107,7 +107,11 @@ void streamer_set_brb(int on) {
   g_brb = on;
 }
 void streamer_set_auto_brb(int on) { g_auto = on; }
-void streamer_set_scene(int slot, scene_clip_t *clip, int audio, const char *id) {
+void streamer_set_transitions(int on) { printf("[sim] transitions %s\n", on ? "on" : "off"); }
+void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, int audio, const char *id) {
+  if (in) printf("[sim] slot %d fade-in: %d frames\n", slot, in->frames);
+  if (in) scene_clip_free(in);
+  free(in);
   static const char *sn[] = {"manual", "away", "blocked"};
   static const char *an[] = {"silent", "game", "mic"};
   printf("[sim] slot %s <- %s (%s, %d frames)\n", sn[slot], id, an[audio], clip ? clip->frames : 120);

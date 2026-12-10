@@ -268,6 +268,8 @@ a{color:#bf94ff}
     <div class="muted">Full-screen pictures viewers see instead of the game: <i>Starting soon</i>, <i>Be right back</i>, an ending screen, or anything you like. Switch to them from the Stream tab.</div>
     <div id="scenelist" style="margin-top:6px"></div>
     <button id="newscene" class="b pri" style="margin-top:10px">New scene</button>
+    <div class="toggle" style="margin-top:12px"><span>Fade between the game and scenes</span><input type="checkbox" id="trans"></div>
+    <div class="muted">The picture (and the game's sound, for silent scenes) fades to black and back instead of cutting. Off: instant cuts.</div>
     <h2 style="margin-top:16px">When to show them</h2>
     <label for="r_away">When I leave the game (Home screen, other apps)</label>
     <select id="r_away"></select>
@@ -442,7 +444,7 @@ async function refresh(){
   $('#clientbox').style.display=tw.logged_in?'none':'block';$('#loginbox').style.display=(!tw.logged_in&&tw.client_id_set)?'block':'none';$('#logout').style.display=tw.logged_in?'inline-block':'none';
   if(!document.activeElement||!['bitrate','ingest','ytingest'].includes(document.activeElement.id)){$('#bitrate').value=String(se.bitrate_kbps);$('#ingest').value=se.ingest;$('#ytingest').value=se.yt_ingest}
   if(document.activeElement!==$('#sdns'))$('#sdns').value=se.stream_dns||'';
-  $('#testmode').checked=se.test_mode;$('#autocat').checked=se.auto_category;
+  $('#testmode').checked=se.test_mode;$('#autocat').checked=se.auto_category;$('#trans').checked=se.transitions!==false;
   renderScenes();
   if(tw.login&&chatChan!==tw.login)startChat(tw.login);
   if(tw.logged_in&&st.running&&se.twitch_on){try{const l=await api('/api/live');$('#s_view').textContent=l.data&&l.data[0]?l.data[0].viewer_count:'–'}catch(e){}}else $('#s_view').textContent='–';
@@ -572,6 +574,7 @@ function renderScenes(){if(!S||!S.scenes)return;const sc=S.scenes,st=S.stream,se
   $('#r_startmin').disabled=!r.start;$('#r_ends').disabled=!r.end}
 async function saveRules(body,msg){await act('/api/scenes/rules',body,msg);refresh()}
 $('#r_away').onchange=async()=>{const v=$('#r_away').value;await act('/api/settings',{auto_brb:!!v});if(v)await saveRules({away:v},'Leaving the game shows '+sceneName(v));else{toast('Home screen will be shown on stream');refresh()}};
+$('#trans').onchange=()=>saveSet({transitions:$('#trans').checked},$('#trans').checked?'Fades on':'Fades off: instant cuts');
 $('#r_blocked').onchange=()=>saveRules({blocked:$('#r_blocked').value},'Saved');
 $('#r_start').onchange=()=>saveRules({start:$('#r_start').value},'Saved');
 $('#r_startmin').onchange=()=>saveRules({start_min:+$('#r_startmin').value},'Saved');

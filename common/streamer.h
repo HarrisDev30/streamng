@@ -70,7 +70,11 @@ void streamer_set_auto_brb(int on);
  * (the switch happens on the next frame, starting on the clip's keyframe). */
 enum { STREAMER_SLOT_MANUAL, STREAMER_SLOT_AWAY, STREAMER_SLOT_BLOCKED, STREAMER_SLOTS };
 enum { SCENE_AUDIO_SILENT, SCENE_AUDIO_GAME, SCENE_AUDIO_MIC };
-void streamer_set_scene(int slot, scene_clip_t *clip, int audio, const char *id);
+/* in: the scene's fade-in from black (may be NULL), played once each time
+ * the scene comes on; ownership passes to the streamer like clip's. */
+void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, int audio, const char *id);
+/* Fades between the game and scenes (default on). Off: hard cuts, as v7.3. */
+void streamer_set_transitions(int on);
 
 /* Mic: include the PS5's mic mix (its clip audio, profile 0, needs the PS5's
  * "Include Your Mic's Audio" setting) instead of game audio only (profile 5).

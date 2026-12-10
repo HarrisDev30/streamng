@@ -204,6 +204,13 @@ You can have up to 8 scenes, plus the built-in *Be right back*. On the
 - when the stream starts, either until you tap Game or for a set time;
 - when you stop the stream, for a few seconds before it ends. Tap **Stop now** to end it at once.
 
+**Fades:** with *Fade between the game and scenes* on (Setup → Scenes, on by
+default), switching fades the picture to black and back instead of cutting:
+the game fades out live, scenes fade in, and the game's sound fades with silent
+scenes. Coming back to the game, the scene fades out and the game cuts in from
+black. Turn it off for instant cuts. Scenes saved before v7.4 fade out but cut
+in until you save them again.
+
 Scenes are always full screen: the PS5 hands over the game as finished video,
 so text or pictures can't be drawn on top of gameplay. A scene uses very little
 bandwidth, about 0.1–1.5 Mbps depending on how detailed the picture is.
@@ -321,7 +328,7 @@ faac for your PC, which the tests in `tools/host_*.c` use.
 |---|---|
 | `twitch-ng/` | The daemon (`main.c`) and the control page (`web/index.html`, embedded at build time) |
 | `common/` | Capture, AAC encoding, FLV muxing, RTMP/RTMPS (one connection per destination), TLS, Twitch API, encrypted vault, game and focus detection, HTTP server, mic separation and ducking (`mic_mix.c`), DNS fallback (`net_resolve.c`), scene clip encoder (`scene_enc.c`) |
-| `twitch-ng/scenes.c` | Custom scenes: storage, upload, rules (files in `/data/twitch-ng/scenes/`) |
+| `twitch-ng/scenes.c` | Custom scenes: storage, upload, rules (files in `/data/twitch-ng/scenes/`); fades are built by `common/h264_fade.c` |
 | `assets/` | The built-in "Be right back" clip |
 | `tools/` | Dependency script, page embedder, clip generator, PC-side tests: `host_rtmp_test.c` (one or two destinations, game/scene switching), `scene_clip.c` (picture to scene clip), `host_daemon/run.sh` (the daemon and control page on a PC with the PS5 parts simulated), `host_streamer/` (the streamer with a simulated capture) |
 | `third_party/cjson/` | cJSON (vendored); faac is fetched by `tools/fetch-deps.sh` |

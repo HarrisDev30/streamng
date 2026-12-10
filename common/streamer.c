@@ -5,10 +5,12 @@
 
 #include "streamer.h"
 #include "focus.h"
+#include "h264_fade.h"
 #include "mic_mix.h"
 
 #include "av_mux.h"
 #include "placeholder.h"
+#include "placeholder_in.h"
 #include "stream_avcap.h"
 #include "stream_log.h"
 #include "stream_out.h"
@@ -88,17 +90,58 @@ static unsigned g_ph_gen;    /* ...and which version of it */
 static pthread_mutex_t g_scene_mtx = PTHREAD_MUTEX_INITIALIZER;
 static struct {
   scene_clip_t *clip;
+  scene_clip_t *in; /* fade-in from black, played once before the loop (may be NULL) */
   int audio;
   char id[24];
   unsigned gen;
 } g_slot[STREAMER_SLOTS];
+static int g_ph_in;          /* playing the slot's fade-in clip (video thread only) */
+
+/* Transitions (video thread state, see h264_fade.h): the stream's current SPS
+ * and last reference frame_num, so fade frames can continue whatever is on
+ * screen; FADE_FRAMES = 0.4 s at 59.94 fps. */
+#define FADE_FRAMES 24
+#define BLACK_HOLD_MAX_MS 1500L
+static volatile int g_transitions = 1;  /* setting: fades on */
+static h264_sps_t g_vsps;
+static int g_vsps_ok, g_vfn = -1;
+static volatile int g_fade_audio = -1;  /* SCENE_AUDIO_* we are fading toward (-1: none) */
+static int g_black;                     /* faded out, holding black until the game's keyframe */
+static long g_last_vt = -1000;          /* stream time of the last video frame sent */
+static long g_black_since;
 static const scene_clip_t g_builtin = {(uint8_t *)placeholder_data, sizeof placeholder_data,
                                        (uint32_t *)placeholder_off, PLACEHOLDER_FRAMES, 0, 0};
+static const scene_clip_t g_builtin_in = {(uint8_t *)placeholder_in_data, sizeof placeholder_in_data,
+                                          (uint32_t *)placeholder_in_off, PLACEHOLDER_IN_FRAMES, 0, 0};
 static char g_scene_on[24];             /* id on screen, under g_scene_mtx */
+
+/* the slot's fade-in clip: its own, or the built-in one's (under g_scene_mtx) */
+static const scene_clip_t *slot_in(int slot) {
+  if (g_slot[slot].in) return g_slot[slot].in;
+  return g_slot[slot].clip ? NULL : &g_builtin_in;
+}
 static volatile int g_pause_audio;      /* SCENE_AUDIO_* of the scene on screen */
 
 static int slot_for(int reason) {
   return reason == 1 ? STREAMER_SLOT_MANUAL : reason == 2 ? STREAMER_SLOT_AWAY : STREAMER_SLOT_BLOCKED;
+}
+
+/* Every video frame goes out through here, so the SPS / frame_num the fade
+ * frames continue from are always those of the picture on screen. */
+static void send_video(long t, const uint8_t *au, size_t n) {
+  h264_sps_t s;
+  int r = h264_find_sps(au, n, &s);
+  if (r == 0) {
+    g_vsps = s;
+    g_vsps_ok = 1;
+    g_vfn = -1;
+  } else if (r == -2) {
+    g_vsps_ok = 0;
+  }
+  int fn, ref, idr;
+  if (g_vsps_ok && h264_slice_frame_num(au, n, &g_vsps, &fn, &ref, &idr) == 0 && ref) g_vfn = fn;
+  av_mux_video(&g_mux, t, au, n);
+  g_last_vt = t;
 }
 
 static long now_ms(void) {
@@ -126,14 +169,64 @@ static int fan_sink(void *ctx, int type, uint32_t ts_ms, const uint8_t *body, si
 /* Placeholder frame n of the current pause is due at base + n * 1001/fps ms. */
 static long ph_due(void) { return g_ph_base + (g_ph_count * 1001L) / (long)g_cfg.fps; }
 
+static long now_ms(void);
+
+static int fade_possible(void) { return g_transitions && g_vsps_ok && g_vfn >= 0 && g_mux.flv.fade_ok; }
+
+/* Fade the picture on screen to black over `frames` frames (frames = 0: one
+ * frame that just repeats it, for holding black). Paced at 59.94 fps from
+ * now; the first frame of a fade also carries our PPS in-band. */
+static long frame_ms(void) { return 1001L / (long)g_cfg.fps; }
+
+static void fade_frames(int frames, int hold) {
+  uint8_t au[640];
+  /* evenly spaced after the last frame sent; a hold frame goes out now (it
+   * is sent when due) */
+  long base = g_last_vt, nowt = now_ms() - g_t0;
+  if (base < nowt - frame_ms()) base = nowt - frame_ms();
+  int n = hold ? 1 : frames;
+  for (int k = 1; k <= n && !g_stop; k++) {
+    long due = hold ? nowt : base + (k * 1001L) / (long)g_cfg.fps;
+    long wait = due - (now_ms() - g_t0);
+    if (wait > 0) usleep((useconds_t)wait * 1000);
+    double prev = 1.0 - (double)(k - 1) / frames, cur = 1.0 - (double)k / frames;
+    double a = hold ? 0.0 : 1.0 - cur / prev;
+    int fn = (g_vfn + 1) & ((1 << g_vsps.log2_max_frame_num) - 1);
+    size_t o = 0, len;
+    memcpy(au, "\0\0\0\1\x09\x30", 6);
+    o = 6;
+    if (k == 1 && !hold) o += h264_fade_pps(&g_vsps, au + o, sizeof au - o);
+    uint8_t fr[512];
+    len = h264_fade_frame(&g_vsps, fn, a, fr, sizeof fr);
+    if (!len || o + len - 6 > sizeof au) return;
+    memcpy(au + o, fr + 6, len - 6); /* the slice, after its own AUD */
+    long t = due > g_last_vt ? due : g_last_vt + 1;
+    send_video(t, au, o + len - 6);
+    av_mux_audio_fill(&g_mux, t);
+  }
+}
+
+/* Game -> scene: fade the game out first (its audio too, if the scene is
+ * silent). */
+static void fade_to_scene(int reason) {
+  if (!fade_possible()) return;
+  pthread_mutex_lock(&g_scene_mtx);
+  g_fade_audio = g_slot[slot_for(reason)].audio;
+  pthread_mutex_unlock(&g_scene_mtx);
+  fade_frames(FADE_FRAMES, 0);
+}
+
 static void enter_pause(const char *why) {
   if (g_paused) return;
+  g_black = 0;
+  long nowt = now_ms() - g_t0;
   g_paused = 1;
   g_pauses++;
   g_ph_idx = 0; /* start on the clip's IDR */
   g_ph_slot = -1;
+  g_ph_in = 0;
   g_ph_count = 0;
-  g_ph_base = now_ms() - g_t0;
+  g_ph_base = g_last_vt + frame_ms() > nowt ? g_last_vt + frame_ms() : nowt; /* one frame after the last */
   slog("[video] paused at %ld s: %s\n", g_ph_base / 1000, why);
 }
 
@@ -150,22 +243,40 @@ static void emit_placeholder(long t) {
     back_since = 0;
   }
   pthread_mutex_lock(&g_scene_mtx);
-  const scene_clip_t *c = g_slot[slot].clip ? g_slot[slot].clip : &g_builtin;
+  if ((slot != g_ph_slot || g_slot[slot].gen != g_ph_gen) && g_ph_slot >= 0 && fade_possible()) {
+    /* scene -> another scene: fade the one on screen out first */
+    g_fade_audio = g_slot[slot].audio;
+    pthread_mutex_unlock(&g_scene_mtx);
+    fade_frames(FADE_FRAMES, 0);
+    pthread_mutex_lock(&g_scene_mtx);
+    t = g_last_vt + frame_ms(); /* the fade took 0.4 s: the next frame follows its last one */
+    g_ph_base = t;
+    g_ph_count = 0;
+  }
   if (slot != g_ph_slot || g_slot[slot].gen != g_ph_gen) { /* another scene: start on its keyframe */
     if (g_ph_slot >= 0) slog("[video] scene %s\n", g_slot[slot].id[0] ? g_slot[slot].id : "built-in");
     g_ph_slot = slot;
     g_ph_gen = g_slot[slot].gen;
     g_ph_idx = 0;
+    g_ph_in = g_transitions && slot_in(slot) != NULL; /* fade in from black first */
   }
-  if (g_ph_idx >= c->frames) g_ph_idx = 0;
+  if (g_ph_in && !slot_in(slot)) g_ph_in = 0;
+  const scene_clip_t *c = g_ph_in ? slot_in(slot) : g_slot[slot].clip ? g_slot[slot].clip : &g_builtin;
+  if (g_ph_idx >= c->frames) {
+    g_ph_idx = 0;
+    if (g_ph_in) { /* fade-in done: on to the loop, which starts on its own keyframe */
+      g_ph_in = 0;
+      c = g_slot[slot].clip ? g_slot[slot].clip : &g_builtin;
+    }
+  }
   g_pause_audio = g_slot[slot].audio;
   snprintf(g_scene_on, sizeof g_scene_on, "%s", g_slot[slot].id);
+  g_fade_audio = -1;
   int i = g_ph_idx;
-  av_mux_video(&g_mux, t, c->data + c->off[i], c->off[i + 1] - c->off[i]);
-  int frames = c->frames;
+  send_video(t, c->data + c->off[i], c->off[i + 1] - c->off[i]);
   pthread_mutex_unlock(&g_scene_mtx);
   av_mux_audio_fill(&g_mux, t); /* silence only if no audio went out for 300 ms */
-  g_ph_idx = (i + 1) % frames;
+  g_ph_idx = i + 1; /* wraps (or leaves the fade-in) on the next call */
   g_ph_count++;
   g_placeholder_frames++;
 }
@@ -219,6 +330,7 @@ static void *video_thread(void *arg) {
       int w = brb_wanted(t);
       if (w) {
         g_brb_reason = w;
+        fade_to_scene(w);
         enter_pause(w == 1 ? "scene switched on" : "game not in front (Home screen or another app)");
         continue;
       }
@@ -235,14 +347,19 @@ static void *video_thread(void *arg) {
         if (need_key && !key) continue;
         need_key = 0;
         last_real = t;
-        av_mux_video(&g_mux, t, buf, (size_t)n);
+        send_video(t, buf, (size_t)n);
       } else if (n == 0) {
         g_blocked_reads++;
-        if (t - last_real > BLOCKED_PAUSE_MS) enter_pause("capture blocked (Home screen or protected scene)");
-        else usleep(2000);
+        if (t - last_real > BLOCKED_PAUSE_MS) {
+          fade_to_scene(0);
+          enter_pause("capture blocked (Home screen or protected scene)");
+        } else {
+          usleep(2000);
+        }
       } else {
         slog("[video] read error %#x\n", n);
         cap_dead = 1;
+        fade_to_scene(0);
         enter_pause("capture ended (game closed?)");
       }
       continue;
@@ -251,6 +368,15 @@ static void *video_thread(void *arg) {
     /* ---- paused: placeholder at 59.94 fps, probe capture in between ---- */
     int brb = brb_wanted(t);
     g_brb_reason = brb;
+    if (brb && g_black) { /* a scene again before the game came back: fade it in */
+      g_black = 0;
+      g_ph_slot = -1;
+    }
+    if (g_black && now_ms() - g_t0 - g_black_since > BLACK_HOLD_MAX_MS) {
+      g_black = 0; /* the game isn't coming back (blocked?): show its scene */
+      g_ph_slot = -1;
+      slog("[video] no game keyframe after the fade: back to the scene\n");
+    }
     if (brb && !cap_dead) {
       /* Game frames still arrive: read and discard them (each read waits for
        * the next frame, ~16.7 ms) so none are stale when we resume. */
@@ -260,6 +386,12 @@ static void *video_thread(void *arg) {
       if (n < 0) cap_dead = 1;
       else if (n == 0) usleep(2000);
       t = now_ms() - g_t0;
+    }
+    if (t >= ph_due() && g_black) { /* holding black: repeat it */
+      fade_frames(FADE_FRAMES, 1);
+      g_ph_base = g_last_vt; /* just sent: the next one is due a frame after it */
+      g_ph_count = 1;
+      continue;
     }
     if (t >= ph_due()) {
       emit_placeholder(t);
@@ -294,15 +426,30 @@ static void *video_thread(void *arg) {
           break;
         }
         if (n == 0) break;
+        if (key && !g_black && fade_possible()) {
+          /* scene -> game, and the game is ready: fade the scene out, hold
+           * black, and cut in on a fresh keyframe (this one is stale by then) */
+          slog("[video] game is back: fading the scene out\n");
+          fade_frames(FADE_FRAMES, 0);
+          g_black = 1;
+          g_black_since = now_ms() - g_t0;
+          g_ph_base = g_last_vt;
+          g_ph_count = 1;
+          stream_avcap_request_keyframe(g_cap);
+          next_probe = 0;
+          break;
+        }
         if (key) {
           long tt = now_ms() - g_t0;
           slog("[video] resumed at %ld s (%ld placeholder frames so far)\n", tt / 1000, g_placeholder_frames);
           g_paused = 0;
           g_brb_reason = 0;
+          g_black = 0;
+          g_fade_audio = -1;
           need_key = 0;
           last_real = tt;
           next_key = tt + KEY_EVERY_MS;
-          av_mux_video(&g_mux, tt, buf, (size_t)n);
+          send_video(tt, buf, (size_t)n);
           break;
         }
       }
@@ -410,6 +557,24 @@ static void mix_dbg_dump(int dual, int n, int n2, const uint8_t *i1, const uint8
   }
 }
 #endif
+
+/* Transition audio fades (audio thread only): ramps the gain of what goes
+ * out toward 1 or 0 over 0.4 s, in step with the picture fades. */
+static float g_again = 1.0f;
+static void audio_gain(float *pcm, int n, int on) {
+  const float step = 1.0f / (48000.0f * 0.4f);
+  float tg = on ? 1.0f : 0.0f;
+  if (g_again == tg) {
+    if (!on) memset(pcm, 0, (size_t)n * 2 * sizeof(float));
+    return;
+  }
+  for (int i = 0; i < n; i++) {
+    if (g_again < tg) g_again = g_again + step > tg ? tg : g_again + step;
+    else g_again = g_again - step < tg ? tg : g_again - step;
+    pcm[2 * i] *= g_again;
+    pcm[2 * i + 1] *= g_again;
+  }
+}
 
 static void *audio_thread(void *arg) {
   (void)arg;
@@ -557,16 +722,28 @@ static void *audio_thread(void *arg) {
       if (n2 > 0) mic_mix_push_game(mx, info_counter(info2), pcm2, n2);
       /* While a scene is up its audio setting decides: game (+ mic), mic
        * only, or nothing (the feeds stay lined up either way). */
-      int pa = g_paused ? g_pause_audio : -1;
-      mic_mix_set_game_off(mx, pa == SCENE_AUDIO_MIC);
+      /* cur: what's on screen (-1 = the game); tgt: where a transition is
+       * heading (the same when none is running) */
+      int cur = g_paused ? g_pause_audio : -1, tgt = g_fade_audio >= 0 ? g_fade_audio : cur;
+      mic_mix_set_game_off(mx, tgt == SCENE_AUDIO_MIC || (cur == SCENE_AUDIO_MIC && tgt == SCENE_AUDIO_SILENT));
       int k;
-      while ((k = mic_mix_pull(mx, mixed, 4096)) > 0)
-        if (pa != SCENE_AUDIO_SILENT) av_mux_audio(&g_mux, now_ms() - g_t0, mixed, k);
+      while ((k = mic_mix_pull(mx, mixed, 4096)) > 0) {
+        /* a silent scene up and the fade done: send nothing (the video thread fills silence) */
+        if (g_paused && g_fade_audio < 0 && cur == SCENE_AUDIO_SILENT && g_again == 0.0f) continue;
+        audio_gain(mixed, k, tgt != SCENE_AUDIO_SILENT);
+        av_mux_audio(&g_mux, now_ms() - g_t0, mixed, k);
+      }
       continue;
     }
     /* Scene up: only "game audio" keeps sending (mic only needs the separated
-     * feeds above); otherwise silence, filled by the video thread. */
-    if (g_paused && g_pause_audio != SCENE_AUDIO_GAME) continue;
+     * feeds above); otherwise silence, filled by the video thread. While
+     * fading toward such a scene, the game fades out. */
+    {
+      int cur = g_paused ? g_pause_audio : -1, tgt = g_fade_audio >= 0 ? g_fade_audio : cur;
+      int on = tgt < 0 || tgt == SCENE_AUDIO_GAME; /* without the separated mic, "mic only" is silent */
+      if (g_paused && g_fade_audio < 0 && cur != SCENE_AUDIO_GAME && g_again == 0.0f) continue;
+      audio_gain(pcm, n, on);
+    }
     av_mux_audio(&g_mux, now_ms() - g_t0, pcm, n);
   }
   pthread_mutex_lock(&g_mx_mtx);
@@ -600,6 +777,12 @@ static void stats(const char *label, long t) {
 
 static void reset_counters(void) {
   g_stop = 0;
+  g_vsps_ok = 0;
+  g_vfn = -1;
+  g_black = 0;
+  g_fade_audio = -1;
+  g_again = 1.0f;
+  g_last_vt = -1000;
   g_key_wanted = 0;
   g_reason = "stopped";
   g_blocked_reads = g_audio_errors = g_audio_reopens = g_pauses = g_cap_reopens = 0;
@@ -813,20 +996,27 @@ void streamer_set_mic_levels(float duck_db, float mic_gain_db) {
 }
 void streamer_set_auto_brb(int on) { g_brb_auto = on ? 1 : 0; }
 
-void streamer_set_scene(int slot, scene_clip_t *clip, int audio, const char *id) {
+void streamer_set_transitions(int on) { g_transitions = on ? 1 : 0; }
+
+void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, int audio, const char *id) {
   if (slot < 0 || slot >= STREAMER_SLOTS) {
     if (clip) scene_clip_free(clip);
     free(clip);
+    if (in) scene_clip_free(in);
+    free(in);
     return;
   }
   if (audio < SCENE_AUDIO_SILENT || audio > SCENE_AUDIO_MIC) audio = SCENE_AUDIO_SILENT;
   pthread_mutex_lock(&g_scene_mtx);
-  scene_clip_t *old = g_slot[slot].clip;
+  scene_clip_t *old = g_slot[slot].clip, *old_in = g_slot[slot].in;
   g_slot[slot].clip = clip;
+  g_slot[slot].in = in;
   g_slot[slot].audio = audio;
   snprintf(g_slot[slot].id, sizeof g_slot[slot].id, "%s", id ? id : "");
   g_slot[slot].gen++;
   pthread_mutex_unlock(&g_scene_mtx);
   if (old) scene_clip_free(old);
   free(old);
+  if (old_in) scene_clip_free(old_in);
+  free(old_in);
 }

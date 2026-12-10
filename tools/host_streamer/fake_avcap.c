@@ -105,10 +105,15 @@ void stream_avcap_close(stream_avcap_t *c) { free(c); }
 void stream_avcap_request_keyframe(stream_avcap_t *c) { (void)c; g_want_key = 1; }
 
 int stream_avcap_read_video(stream_avcap_t *c, uint8_t *out, size_t cap, int *key, uint64_t *pts) {
+  if (g_want_key) { long due = (long)((now_s() - c->t0) * 60000.0 / 1001.0); if (c->vi < due) c->vi = due; }
   sleep_until(c->t0 + c->vi * 1001.0 / 60000.0);
+  static long jump; /* frames skipped by keyframe jumps */
+  if (g_want_key) { /* a live encoder has no backlog after a keyframe request: catch up to now */
+    long due = (long)((now_s() - c->t0) * 60000.0 / 1001.0);
+    if (c->vi < due) c->vi = due;
+  }
   int i = (int)(c->vi % g_nv);
   c->vi++;
-  static long jump; /* frames skipped by keyframe jumps */
   if (g_want_key) {
     g_want_key = 0;
     while (!g_vkey[(i + jump) % g_nv]) jump++;

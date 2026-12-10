@@ -18,6 +18,7 @@ typedef struct flv {
   flv_sink_fn sink;
   void *ctx;
   int have_video_seq;
+  int fade_ok;        /* the current sequence header carries the fade PPS (h264_fade.h) */
   uint8_t *buf;
   size_t cap;
   uint64_t video_tags, audio_tags, bytes;
@@ -41,6 +42,7 @@ int flv_audio_config(flv_t *f, const uint8_t *asc, size_t len);
 int flv_audio(flv_t *f, uint32_t ts_ms, const uint8_t *au, size_t len);
 
 /* File sink: ctx is a FILE*. Write flv_file_header() first. */
+extern int flv_fade_pps_enabled; /* default 1: sequence headers carry the fade PPS */
 int flv_file_header(void *file);
 int flv_file_sink(void *file, int type, uint32_t ts_ms, const uint8_t *body, size_t len);
 

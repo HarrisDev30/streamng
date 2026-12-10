@@ -44,11 +44,18 @@ static int put(grow_t *g, const void *p, size_t n) {
   return 0;
 }
 
-/* minih264 writes level 4.0 for 1080p; 1080p at 60 fps is level 4.2.
- * level_idc is byte 3 of the SPS NAL (after the start code). */
-static void fix_level(uint8_t *p, size_t n) {
+/* minih264 writes level 4.0 for 1080p; 1080p at 60 fps is level 4.2. It
+ * also says Constrained Baseline; the clip only uses tools Main allows, and
+ * saying Main lets fade frames (weighted prediction, h264_fade.h) follow it.
+ * Bytes 1-3 of the SPS NAL (after the start code): profile, constraint
+ * flags, level. */
+static void fix_sps(uint8_t *p, size_t n) {
   for (size_t i = 0; i + 8 < n; i++) {
     if (p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 1 && (p[i + 3] & 0x1f) == 7) {
+      if (p[i + 4] == 66) {
+        p[i + 4] = 77;   /* profile_idc: Main */
+        p[i + 5] = 0x40; /* constraint_set1_flag: conforms to Main */
+      }
       if (p[i + 6] < 42) p[i + 6] = 42;
       return;
     }
@@ -59,10 +66,19 @@ static void seterr(char *err, size_t errlen, const char *msg, int code) {
   if (err && errlen) snprintf(err, errlen, "%s (%d)", msg, code);
 }
 
+/* Scale a picture toward black: luma 16 + (y-16)*a, chroma 128 + (c-128)*a. */
+static void dim(const uint8_t *src, uint8_t *dst, size_t ysz, size_t csz, double a) {
+  int ka = (int)(a * 256 + 0.5);
+  for (size_t i = 0; i < ysz; i++) dst[i] = (uint8_t)(16 + (((int)src[i] - 16) * ka + 128) / 256);
+  for (size_t i = ysz; i < ysz + 2 * csz; i++) dst[i] = (uint8_t)(128 + (((int)src[i] - 128) * ka + (ka >= 0 ? 128 : -128)) / 256);
+}
+
 /* A clip of `frames` frames at a fixed quantizer (frames = 1: just the
- * keyframe, to try a quantizer cheaply). Returns 0 or -1. */
-static int encode_at(const uint8_t *i420, int w, int h, int qp, int frames, scene_clip_t *out, char *err,
-                     size_t errlen) {
+ * keyframe, to try a quantizer cheaply). With fade_steps > 0 it is the
+ * fade-in instead: fade_steps pictures from nearly black to full brightness,
+ * each shown for 2 frames (frames is then 2 * fade_steps). Returns 0 or -1. */
+static int encode_at(const uint8_t *i420, int w, int h, int qp, int frames, int fade_steps, scene_clip_t *out,
+                     char *err, size_t errlen) {
   H264E_create_param_t cp;
   memset(&cp, 0, sizeof cp);
   cp.width = w;
@@ -105,6 +121,12 @@ static int encode_at(const uint8_t *i420, int w, int h, int qp, int frames, scen
      * they come out as "skip" frames instead of slowly refining the
      * keyframe (which costs bits and makes the quality pulse every loop). */
     rp.qp_min = rp.qp_max = f == 0 ? qp : 51;
+    if (fade_steps > 0) { /* fade-in: a new, brighter picture every 2nd frame */
+      int fresh = f % 2 == 0;
+      if (fresh) dim(i420, pic, ysz, csz, (double)(f / 2 + 1) / fade_steps);
+      rp.encode_speed = 9;
+      rp.qp_min = rp.qp_max = fresh ? qp : 51;
+    }
     rp.desired_frame_bytes = 4 * 1024 * 1024; /* fixed qp: no rate control */
     uint8_t *coded = NULL;
     int n = 0;
@@ -123,7 +145,7 @@ static int encode_at(const uint8_t *i420, int w, int h, int qp, int frames, scen
     seterr(err, errlen, "encoder produced a garbled stream", g.len >= sizeof AUD + 5 ? g.buf[sizeof AUD + 4] : -1);
     goto fail;
   }
-  fix_level(g.buf, off[1]);
+  fix_sps(g.buf, off[1]);
 
   free(enc);
   free(scratch);
@@ -156,14 +178,33 @@ int scene_enc_clip(const uint8_t *i420, int w, int h, int qp, scene_clip_t *out,
   /* find the quantizer on the keyframe alone, then encode the whole clip */
   for (;;) {
     scene_clip_t k;
-    if (encode_at(i420, w, h, qp, 1, &k, err, errlen) < 0) return -1;
+    if (encode_at(i420, w, h, qp, 1, 0, &k, err, errlen) < 0) return -1;
     int fits = k.key_bytes <= SCENE_KEY_TARGET_BYTES;
     scene_clip_free(&k);
     if (fits || qp >= 40) break;
     qp += 3;
     if (qp > 40) qp = 40;
   }
-  return encode_at(i420, w, h, qp, SCENE_CLIP_FRAMES, out, err, errlen);
+  return encode_at(i420, w, h, qp, SCENE_CLIP_FRAMES, 0, out, err, errlen);
+}
+
+int scene_enc_fade_in(const uint8_t *i420, int w, int h, int qp, scene_clip_t *out, char *err, size_t errlen) {
+  memset(out, 0, sizeof *out);
+  if (!i420 || w <= 0 || h <= 0 || (w & 1) || (h & 1) || w > 4096 || h > 2304) {
+    seterr(err, errlen, "bad picture size", w);
+    return -1;
+  }
+  /* The fade goes out in 0.4 s: keep it near what the stream sends in that
+   * time (SCENE_FADE_TARGET_BYTES), coarser if needed; nobody sees detail in
+   * a fade's in-between frames. */
+  if (qp < 26) qp = 26;
+  for (;;) {
+    if (qp > 46) qp = 46;
+    if (encode_at(i420, w, h, qp, 2 * SCENE_FADE_STEPS, SCENE_FADE_STEPS, out, err, errlen) < 0) return -1;
+    if (out->size <= SCENE_FADE_TARGET_BYTES || qp >= 46) return 0;
+    scene_clip_free(out);
+    qp += 4;
+  }
 }
 
 void scene_clip_free(scene_clip_t *c) {
@@ -221,6 +262,7 @@ int scene_clip_load(scene_clip_t *c, const char *path, size_t max_size) {
   c->frames = (int)frames;
   c->size = size;
   c->key_bytes = (int)c->off[1];
+  fix_sps(c->data, c->off[1]); /* clips saved by v7.0-v7.3 still say Baseline */
   return 0;
 bad:
   fclose(f);

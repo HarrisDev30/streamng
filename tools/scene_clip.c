@@ -1,5 +1,5 @@
 /* PC test tool: raw I420 picture -> scene clip (.h264 Annex-B and .scn).
- * Usage: scene_clip in.yuv width height qp out.h264 [out.scn]
+ * Usage: scene_clip in.yuv width height qp out.h264 [out.scn [fadein.scn]]
  * Make the input with: ffmpeg -i pic.png -vf scale=1920:1080 -pix_fmt yuv420p -f rawvideo in.yuv */
 #include "../common/scene_enc.h"
 
@@ -45,6 +45,14 @@ int main(int argc, char **argv) {
     for (size_t i = 0; same && i < c.size; i++) same = back.data[i] == c.data[i];
     printf("save/load round trip: %s\n", same ? "identical" : "DIFFERENT");
     scene_clip_free(&back);
+  }
+  if (argc > 7) { /* fade-in clip too */
+    scene_clip_t fi;
+    double f0 = now();
+    if (scene_enc_fade_in(pic, w, h, c.qp, &fi, err, sizeof err) < 0) { fprintf(stderr, "fade-in: %s\n", err); return 1; }
+    printf("fade-in: %d frames, %zu bytes, %.2f s\n", fi.frames, fi.size, now() - f0);
+    if (scene_clip_save(&fi, argv[7]) < 0) return 1;
+    scene_clip_free(&fi);
   }
   scene_clip_free(&c);
   free(pic);

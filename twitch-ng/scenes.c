@@ -126,21 +126,27 @@ static int audio_code(const char *a) {
  * built-in clip if the scene is missing. Call with g_mtx held. */
 static void apply_slot(int slot, const char *id) {
   if (valid_id(id)) {
-    char p[260];
+    char p[260], pin[260];
     path_of(p, sizeof p, id, ".scn");
-    scene_clip_t *c = malloc(sizeof *c);
+    path_of(pin, sizeof pin, id, ".in.scn");
+    scene_clip_t *c = malloc(sizeof *c), *in = malloc(sizeof *in);
     cJSON *m = load_meta(id);
-    if (c && m && scene_clip_load(c, p, CLIP_MAX) == 0) {
+    if (c && in && m && scene_clip_load(c, p, CLIP_MAX) == 0) {
+      if (scene_clip_load(in, pin, CLIP_MAX) != 0) { /* scenes saved before v7.4 have no fade-in */
+        free(in);
+        in = NULL;
+      }
       cJSON *a = cJSON_GetObjectItem(m, "audio");
-      streamer_set_scene(slot, c, audio_code(cJSON_IsString(a) ? a->valuestring : NULL), id);
+      streamer_set_scene(slot, c, in, audio_code(cJSON_IsString(a) ? a->valuestring : NULL), id);
       cJSON_Delete(m);
       return;
     }
+    free(in);
     free(c);
     cJSON_Delete(m);
     slog("[scenes] %s can't be loaded; using the built-in clip\n", id);
   }
-  streamer_set_scene(slot, NULL, SCENE_AUDIO_SILENT, "brb");
+  streamer_set_scene(slot, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
 }
 
 static void apply_rules_locked(void) {
@@ -224,7 +230,7 @@ void scenes_init(const char *dir) {
   cJSON_Delete(j);
   free(s);
   apply_rules_locked();
-  streamer_set_scene(STREAMER_SLOT_MANUAL, NULL, SCENE_AUDIO_SILENT, "brb");
+  streamer_set_scene(STREAMER_SLOT_MANUAL, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
   pthread_mutex_unlock(&g_mtx);
 }
 
@@ -416,7 +422,16 @@ static void save(cJSON *b, http_resp_t *r) {
     int rc = yuv && n == YUV_BYTES ? scene_enc_clip((const uint8_t *)yuv, W, H, 24, &c, err, sizeof err) : -1;
     clock_gettime(CLOCK_MONOTONIC, &t1);
     free(yuv);
-    unlink(pyuv);
+    if (rc == 0) { /* keep the source picture: fade-ins (and later transitions) are made from it */
+      char psrc[260];
+      path_of(psrc, sizeof psrc, id, ".yuv");
+      if (rename(pyuv, psrc) != 0) unlink(pyuv);
+      char pin[260];
+      path_of(pin, sizeof pin, id, ".in.scn");
+      unlink(pin); /* the old fade-in shows the old picture */
+    } else {
+      unlink(pyuv);
+    }
     if (rc < 0) {
       slog("[scenes] %s: encoding failed: %s\n", id, err);
       http_reply_json(r, 500, msg(0, "couldn't encode the picture"));
@@ -439,6 +454,33 @@ static void save(cJSON *b, http_resp_t *r) {
     unlink(pyuv);
     http_reply_json(r, 400, msg(0, "the picture didn't upload; try again"));
     return;
+  }
+
+  { /* the fade-in from black, made from the kept picture when it's missing */
+    char psrc[260], pin[260];
+    path_of(psrc, sizeof psrc, id, ".yuv");
+    path_of(pin, sizeof pin, id, ".in.scn");
+    if (!exists(pin) && file_size(psrc) == (long)YUV_BYTES) {
+      size_t n = 0;
+      char *yuv = slurp(psrc, YUV_BYTES, &n);
+      scene_clip_t fi;
+      char err[128] = "";
+      struct timespec t0, t1;
+      clock_gettime(CLOCK_MONOTONIC, &t0);
+      int rc = yuv && n == YUV_BYTES ? scene_enc_fade_in((const uint8_t *)yuv, W, H, qp > 0 ? (int)qp : 24, &fi, err, sizeof err) : -1;
+      clock_gettime(CLOCK_MONOTONIC, &t1);
+      free(yuv);
+      if (rc == 0) {
+        char tmp[270];
+        snprintf(tmp, sizeof tmp, "%s.tmp", pin);
+        if (scene_clip_save(&fi, tmp) != 0 || rename(tmp, pin) != 0) unlink(tmp);
+        slog("[scenes] %s fade-in made in %ld ms (%zu bytes)\n", id,
+             (t1.tv_sec - t0.tv_sec) * 1000L + (t1.tv_nsec - t0.tv_nsec) / 1000000L, fi.size);
+        scene_clip_free(&fi);
+      } else {
+        slog("[scenes] %s: no fade-in (%s)\n", id, err);
+      }
+    }
   }
 
   if (exists(pthumbp)) {
@@ -486,7 +528,7 @@ static void save(cJSON *b, http_resp_t *r) {
 }
 
 static void del(const char *id, http_resp_t *r) {
-  static const char *ext[] = {".json", ".scn", ".jpg", ".bg.jpg", ".yuv.part", ".thumb.part", ".bg.part"};
+  static const char *ext[] = {".json", ".scn", ".in.scn", ".yuv", ".jpg", ".bg.jpg", ".yuv.part", ".thumb.part", ".bg.part"};
   char p[260];
   for (size_t i = 0; i < sizeof ext / sizeof *ext; i++) {
     path_of(p, sizeof p, id, ext[i]);

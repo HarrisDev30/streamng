@@ -1,9 +1,11 @@
 #include "flv.h"
+#include "h264_fade.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+int flv_fade_pps_enabled = 1; /* send the fade PPS in sequence headers (h264_fade.h) */
 static uint8_t g_sps[256], g_pps[64];
 static size_t g_sps_len, g_pps_len;
 
@@ -99,7 +101,22 @@ static const uint8_t *next_nal(const uint8_t *d, size_t len, size_t *pos, size_t
 }
 
 static int send_video_seq(flv_t *f, uint32_t ts) {
-  size_t need = 16 + g_sps_len + g_pps_len;
+  /* Our fade PPS (id 1, see h264_fade.h) rides along with the stream's own
+   * PPS (id 0), so fade frames can be sent at any time without a new
+   * sequence header. Only for SPS the fade frames can follow. */
+  uint8_t fpps[64];
+  size_t fpps_len = 0;
+  h264_sps_t si;
+  if (flv_fade_pps_enabled && g_pps_len && (g_pps_len < 2 || (g_pps[1] & 0x80) /* pps id 0 */) && h264_parse_sps(g_sps, g_sps_len, &si) == 0) {
+    uint8_t tmp[64];
+    size_t n = h264_fade_pps(&si, tmp, sizeof tmp);
+    if (n > 4 && n - 4 <= sizeof fpps) {
+      fpps_len = n - 4; /* without the start code */
+      memcpy(fpps, tmp + 4, fpps_len);
+    }
+  }
+  f->fade_ok = fpps_len > 0;
+  size_t need = 19 + g_sps_len + g_pps_len + fpps_len;
   if (ensure(f, need)) return -1;
   uint8_t *p = f->buf;
   size_t o = 0;
@@ -114,11 +131,22 @@ static int send_video_seq(flv_t *f, uint32_t ts) {
   p[o++] = 0xe1;      /* 1 SPS */
   be16(p + o, (uint32_t)g_sps_len); o += 2;
   memcpy(p + o, g_sps, g_sps_len); o += g_sps_len;
-  p[o++] = 0x01;      /* 1 PPS */
+  p[o++] = fpps_len ? 0x02 : 0x01; /* PPS count */
   be16(p + o, (uint32_t)g_pps_len); o += 2;
   memcpy(p + o, g_pps, g_pps_len); o += g_pps_len;
+  if (fpps_len) {
+    be16(p + o, (uint32_t)fpps_len); o += 2;
+    memcpy(p + o, fpps, fpps_len); o += fpps_len;
+  }
   f->have_video_seq = 1;
   return emit(f, FLV_TAG_VIDEO, ts, o);
+}
+
+/* Our fade PPS (pic_parameter_set_id 1, ue "010..."): it stays in the frame
+ * in-band (for repackagers that keep only the first PPS of the sequence
+ * header) and never replaces the stream's own PPS. */
+static int is_fade_pps(const uint8_t *nal, size_t nl) {
+  return nl >= 2 && (nal[0] & 0x1f) == 8 && (nal[1] & 0xe0) == 0x40;
 }
 
 int flv_video(flv_t *f, uint32_t ts, const uint8_t *d, size_t len) {
@@ -132,7 +160,7 @@ int flv_video(flv_t *f, uint32_t ts, const uint8_t *d, size_t len) {
     int t = nal[0] & 0x1f;
     if (t == 7 && nl <= sizeof g_sps && nl >= 4) {
       if (nl != g_sps_len || memcmp(nal, g_sps, nl)) { memcpy(g_sps, nal, nl); g_sps_len = nl; changed = 1; }
-    } else if (t == 8 && nl <= sizeof g_pps) {
+    } else if (t == 8 && nl <= sizeof g_pps && !is_fade_pps(nal, nl)) {
       if (nl != g_pps_len || memcmp(nal, g_pps, nl)) { memcpy(g_pps, nal, nl); g_pps_len = nl; changed = 1; }
     } else if (t == 5) {
       key = 1;
@@ -154,7 +182,7 @@ int flv_video(flv_t *f, uint32_t ts, const uint8_t *d, size_t len) {
   while ((nal = next_nal(d, len, &pos, &nl)) != NULL) {
     if (nl == 0) continue;
     int t = nal[0] & 0x1f;
-    if (t == 7 || t == 8 || t == 9) continue;
+    if (t == 7 || (t == 8 && !is_fade_pps(nal, nl)) || t == 9) continue;
     if (ensure(f, o + 4 + nl)) return -1;
     p = f->buf;
     be32(p + o, (uint32_t)nl);

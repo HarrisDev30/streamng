@@ -1,5 +1,6 @@
 /* Drives the real streamer through game -> scenes -> game with the fake capture.
- * Usage: host_streamer_test capdir sceneA.scn sceneB.scn rtmp://host/app key */
+ * Usage: host_streamer_test capdir sceneA.scn sceneA_in.scn sceneB.scn sceneB_in.scn rtmp://host/app key
+ * (a fade-in path may be "-" for none). TRANSITIONS=0 turns fades off. */
 #include "scene_enc.h"
 #include "stream_log.h"
 #include "streamer.h"
@@ -8,6 +9,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -37,6 +39,7 @@ static scene_clip_t *load(const char *p) {
   if (scene_clip_load(c, p, 16u << 20)) { fprintf(stderr, "can't load %s\n", p); exit(1); }
   return c;
 }
+static scene_clip_t *load_in(const char *p) { return strcmp(p, "-") ? load(p) : NULL; }
 static void at(double t, const char *what) {
   while (el() < t) {
     usleep(20000);
@@ -54,7 +57,8 @@ static void at(double t, const char *what) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 6) { fprintf(stderr, "usage\n"); return 2; }
+  if (argc < 8) { fprintf(stderr, "usage\n"); return 2; }
+  if (getenv("TRANSITIONS")) streamer_set_transitions(atoi(getenv("TRANSITIONS")));
   signal(SIGPIPE, SIG_IGN);
   if (fake_avcap_load(argv[1])) { fprintf(stderr, "capdir\n"); return 1; }
   clock_gettime(CLOCK_MONOTONIC, &g_t0);
@@ -62,21 +66,21 @@ int main(int argc, char **argv) {
   streamer_set_auto_brb(1);
   streamer_cfg_t c = {0};
   snprintf(c.out[0].name, sizeof c.out[0].name, "test");
-  snprintf(c.out[0].url, sizeof c.out[0].url, "%s", argv[4]);
-  snprintf(c.out[0].key, sizeof c.out[0].key, "%s", argv[5]);
+  snprintf(c.out[0].url, sizeof c.out[0].url, "%s", argv[6]);
+  snprintf(c.out[0].key, sizeof c.out[0].key, "%s", argv[7]);
   c.n_out = 1;
   c.bitrate_kbps = 6000;
   streamer_start(&c);
   at(6, "manual scene A, audio GAME");
-  streamer_set_scene(STREAMER_SLOT_MANUAL, load(argv[2]), SCENE_AUDIO_GAME, "s1");
+  streamer_set_scene(STREAMER_SLOT_MANUAL, load(argv[2]), load_in(argv[3]), SCENE_AUDIO_GAME, "s1");
   streamer_set_brb(1);
   at(12, "same scene, audio MIC only");
-  streamer_set_scene(STREAMER_SLOT_MANUAL, load(argv[2]), SCENE_AUDIO_MIC, "s1");
+  streamer_set_scene(STREAMER_SLOT_MANUAL, load(argv[2]), load_in(argv[3]), SCENE_AUDIO_MIC, "s1");
   at(18, "built-in BRB, silent");
-  streamer_set_scene(STREAMER_SLOT_MANUAL, NULL, SCENE_AUDIO_SILENT, "brb");
+  streamer_set_scene(STREAMER_SLOT_MANUAL, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
   at(24, "back to game, then 'left the game' -> scene B (away slot, silent)");
   streamer_set_brb(0);
-  streamer_set_scene(STREAMER_SLOT_AWAY, load(argv[3]), SCENE_AUDIO_SILENT, "s2");
+  streamer_set_scene(STREAMER_SLOT_AWAY, load(argv[4]), load_in(argv[5]), SCENE_AUDIO_SILENT, "s2");
   g_fake_away = 1;
   at(30, "back in the game");
   g_fake_away = 0;

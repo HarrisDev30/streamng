@@ -30,6 +30,14 @@ typedef struct {
  * keyframe fits SCENE_KEY_TARGET_BYTES (or qp reaches 40).
  * Returns 0, or -1 with a message in err. */
 int scene_enc_clip(const uint8_t *i420, int w, int h, int qp, scene_clip_t *out, char *err, size_t errlen);
+/* The scene's fade-in from black: SCENE_FADE_STEPS pictures, each shown for
+ * 2 frames (0.4 s at 59.94 fps), starting with a keyframe. Played once before
+ * the looping clip, which then starts on its own keyframe. qp: the clip's
+ * quantizer is fine (the fade frames are brief). Same SPS as the clip. */
+#define SCENE_FADE_STEPS 12
+#define SCENE_FADE_TARGET_BYTES (320 * 1024) /* about what 6 Mbps carries in the fade's 0.4 s */
+int scene_enc_fade_in(const uint8_t *i420, int w, int h, int qp, scene_clip_t *out, char *err, size_t errlen);
+
 void scene_clip_free(scene_clip_t *c);
 
 /* The clip as a file: "SCN1", u32 frames, u32 size, (frames+1) u32 offsets,
