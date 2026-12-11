@@ -61,6 +61,7 @@ static volatile int g_audio_live_profile = -1;
 static volatile int g_mic_dual;        /* game ducking on: mix and game feeds both open */
 static volatile int g_dual_unavailable;/* game feed wouldn't open beside the mix: plain PS5 mix */
 static volatile float g_duck_db = -12.0f, g_mic_gain_db = 8.0f;
+static volatile int g_noise_removal; /* setting: RNNoise on the separated mic */
 static volatile int g_attack_ms = 20, g_hold_ms = 300, g_release_ms = 500;
 static volatile float g_voice_min_db = -60.0f;
 static mic_mix_t *g_mx;                /* owned by the audio thread; stats read under g_mx_mtx */
@@ -718,6 +719,7 @@ static void *audio_thread(void *arg) {
       if (n2 >= 0) consecutive2 = 0;
       mic_mix_set(mx, g_duck_db, g_mic_gain_db, g_mic_muted);
       mic_mix_set_timing(mx, g_attack_ms, g_hold_ms, g_release_ms, g_voice_min_db);
+      mic_mix_set_noise_removal(mx, g_noise_removal);
       mic_mix_push_mix(mx, info_counter(info), pcm, n);
       if (n2 > 0) mic_mix_push_game(mx, info_counter(info2), pcm2, n2);
       /* While a scene is up its audio setting decides: game (+ mic), mic
@@ -969,6 +971,8 @@ void streamer_status(streamer_status_t *s) {
     s->mix_offset = ms.offset;
     s->mix_lag = ms.lag;
     s->mic_threshold_db = ms.threshold_db;
+    s->noise_removal = ms.noise_removal;
+    s->ns_load = ms.ns_load;
   }
   pthread_mutex_unlock(&g_mx_mtx);
   s->brb_reason = g_paused ? g_brb_reason : 0;
@@ -995,6 +999,7 @@ void streamer_set_mic_levels(float duck_db, float mic_gain_db) {
   g_mic_gain_db = mic_gain_db;
 }
 void streamer_set_auto_brb(int on) { g_brb_auto = on ? 1 : 0; }
+void streamer_set_noise_removal(int on) { g_noise_removal = on ? 1 : 0; }
 
 void streamer_set_transitions(int on) { g_transitions = on ? 1 : 0; }
 

@@ -7,6 +7,13 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+
+#include "rnnoise.h"
+
+/* the RNNoise model, built in (common/rnnoise_model.c) */
+extern const unsigned char rnnoise_model_blob[], rnnoise_model_blob_end[];
+#define DN_FRAME 480 /* RNNoise works on 10 ms frames; its output lags its input by 2 frames */
 
 #define SR 48000
 #define UNITS 5           /* counter units per sample */
@@ -75,6 +82,19 @@ struct mic_mix {
   float *lagbuf;    /* LAG_WIN mono mix samples for the measurement */
   long relags;      /* times the measured lag replaced the previous one */
 
+  /* noise removal: RNNoise on the separated mic. Adds 30 ms to the mic
+   * (our 10 ms frame buffer + RNNoise's 20 ms); the game is not delayed. */
+  int ns_want;   /* setting */
+  int ns_on;     /* running now */
+  int ns_failed; /* the model would not load: stays off */
+  RNNModel *dn_model;
+  DenoiseState *dn;
+  float dn_in[DN_FRAME], dn_out[DN_FRAME]; /* 16-bit scale, as RNNoise wants */
+  int dn_i;
+  double dn_sec; /* CPU time over the last dn_n frames */
+  int dn_n;
+  float ns_load; /* % of one core, last measured */
+
   pthread_mutex_t st_mtx;
   mic_mix_stats_t st;
 };
@@ -141,6 +161,8 @@ mic_mix_t *mic_mix_new(void) {
 
 void mic_mix_free(mic_mix_t *m) {
   if (!m) return;
+  if (m->dn) rnnoise_destroy(m->dn);
+  if (m->dn_model) rnnoise_model_free(m->dn_model);
   free(m->game.buf);
   free(m->mix.buf);
   free(m->lagbuf);
@@ -174,6 +196,7 @@ void mic_mix_reset(mic_mix_t *m) {
   m->cand_n = 0;
   m->bad_wins = m->good_wins = 0;
   m->searched = 0;
+  m->ns_on = 0; /* restarts clean at the next pull */
 }
 
 void mic_mix_set(mic_mix_t *m, float duck_db, float mic_gain_db, int muted) {
@@ -187,6 +210,55 @@ void mic_mix_set(mic_mix_t *m, float duck_db, float mic_gain_db, int muted) {
 }
 
 void mic_mix_set_game_off(mic_mix_t *m, int off) { m->game_off = off ? 1 : 0; }
+
+void mic_mix_set_noise_removal(mic_mix_t *m, int on) { m->ns_want = on ? 1 : 0; }
+
+/* Turns noise removal on or off for this pull; loads the model the first time. */
+static void ns_update(mic_mix_t *m) {
+  int want = m->ns_want && !m->ns_failed;
+  if (want && !m->dn) {
+    m->dn_model = rnnoise_model_from_buffer(rnnoise_model_blob, (int)(rnnoise_model_blob_end - rnnoise_model_blob));
+    m->dn = m->dn_model ? rnnoise_create(m->dn_model) : NULL;
+    if (!m->dn) {
+      if (m->dn_model) rnnoise_model_free(m->dn_model);
+      m->dn_model = NULL;
+      m->ns_failed = 1;
+      want = 0;
+    }
+  }
+  if (want == m->ns_on) return;
+  if (want && rnnoise_init(m->dn, m->dn_model) != 0) { /* start from a clean history */
+    m->ns_failed = 1;
+    want = 0;
+  }
+  memset(m->dn_in, 0, sizeof m->dn_in);
+  memset(m->dn_out, 0, sizeof m->dn_out);
+  m->dn_i = 0;
+  m->dn_sec = 0;
+  m->dn_n = 0;
+  m->ns_load = 0;
+  m->ns_on = want;
+}
+
+/* One mic sample in, the denoised mic from 30 ms earlier out. */
+static float ns_step(mic_mix_t *m, float x) {
+  float y = m->dn_out[m->dn_i] * (1.0f / 32768.0f);
+  m->dn_in[m->dn_i] = x * 32768.0f;
+  if (++m->dn_i == DN_FRAME) {
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    rnnoise_process_frame(m->dn, m->dn_out, m->dn_in);
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    m->dn_sec += (double)(b.tv_sec - a.tv_sec) + (double)(b.tv_nsec - a.tv_nsec) * 1e-9;
+    if (++m->dn_n == 100) { /* every second of audio */
+      m->ns_load = (float)(100.0 * m->dn_sec / (m->dn_n * 0.01));
+      m->dn_sec = 0;
+      m->dn_n = 0;
+    }
+    m->dn_i = 0;
+  }
+  return y;
+}
 
 void mic_mix_set_timing(mic_mix_t *m, int attack_ms, int hold_ms, int release_ms, float voice_min_db) {
   if (attack_ms < 1) attack_ms = 1;
@@ -397,6 +469,7 @@ int mic_mix_pull(mic_mix_t *m, float *out, int max_frames) {
   }
   if (gi + n + SEARCH > g->len) n = g->len - gi - SEARCH;
   if (n <= 0) return 0;
+  ns_update(m);
 
   for (int i = 0; i < n; i++) {
     const float *mx = ring_at(x, xi + i), *gm = ring_at(g, gi + i + m->off);
@@ -452,12 +525,14 @@ int mic_mix_pull(mic_mix_t *m, float *out, int max_frames) {
       }
     }
     float ml = mx[0] - k * gm[0], mr = mx[1] - k * gm[1];
+    float mdry = 0.5f * (ml + mr);
+    if (m->ns_on) ml = mr = ns_step(m, mdry); /* talking is judged on the cleaned mic too */
     float mm = 0.5f * (ml + mr), xm = 0.5f * (mx[0] + mx[1]), gmm = 0.5f * (gm[0] + gm[1]);
     m->blk_mic += (double)mm * mm;
     m->blk_m += (double)xm * xm;
     m->blk_g += (double)gmm * gmm;
     m->blk_mg += (double)xm * gmm;
-    m->blk_res += (double)mm * mm;
+    m->blk_res += (double)mdry * mdry; /* cancellation check: before noise removal */
     if (++m->blk_n == BLOCK) end_block(m);
 
     float l, r;
@@ -507,6 +582,8 @@ int mic_mix_pull(mic_mix_t *m, float *out, int max_frames) {
   m->st.relags = m->relags;
   m->st.threshold_db = thresh_now(m);
   m->st.frames_out = m->frames_out;
+  m->st.noise_removal = m->ns_failed ? -1 : m->ns_on;
+  m->st.ns_load = m->ns_load;
   pthread_mutex_unlock(&m->st_mtx);
   return n;
 }

@@ -230,6 +230,8 @@ a{color:#bf94ff}
     <label for="micgain">Mic volume: <b id="micgainv"></b></label>
     <input type="range" id="micgain" min="-10" max="20" step="1">
     <div class="muted">The game plays at full volume and dips only while you're talking, then comes back about half a second after you stop. Viewers hear this; what you hear on the PS5 doesn't change.</div>
+    <div class="toggle" style="margin-top:12px"><span>Remove background noise</span><input type="checkbox" id="ns"></div>
+    <div class="muted">Takes fans, hum and clicks out of your mic, so they don't reach viewers or dip the game. Your voice gets to viewers 30 ms later, which you won't notice. <span id="nsstate"></span></div>
     <details class="tune" id="tune">
       <summary>Fine-tune ducking</summary>
       <label for="sens">Sensitivity, quietest voice that counts as talking: <b id="sensv"></b></label>
@@ -428,7 +430,8 @@ async function refresh(){
   $('#catstatus').textContent=S.game.category_status||'';
   $('#keystate').textContent=tw.key_set?'A stream key is saved.':'No stream key saved yet.';
   $('#ytkeystate').textContent=yt.key_set?'A YouTube stream key is saved.':'No YouTube stream key saved yet.';$('#rmytkey').style.display=yt.key_set?'inline-block':'none';
-  $('#twon').checked=se.twitch_on;$('#yton').checked=se.youtube_on;$('#micon').checked=!!se.mic_on;
+  $('#twon').checked=se.twitch_on;$('#yton').checked=se.youtube_on;$('#micon').checked=!!se.mic_on;$('#ns').checked=!!se.noise_removal;
+  $('#nsstate').textContent=!st.running||!st.mic_ducking||!se.noise_removal?'':st.noise_removal<0?'It could not start on this console, so the mic is sent as is.':st.noise_removal>0?'Working now ('+(+st.ns_load||0).toFixed(1)+'% of one CPU core).':'';
   if(document.activeElement!==$('#duck')){$('#duck').value=se.duck_db;}$('#duckv').textContent=(+$('#duck').value===0?'off':$('#duck').value+' dB');
   if(document.activeElement!==$('#micgain')){$('#micgain').value=se.mic_gain_db;}$('#micgainv').textContent=(+$('#micgain').value>0?'+':'')+$('#micgain').value+' dB';
   const mr=$('#microw');mr.style.display=st.running&&se.mic_on?'flex':'none';
@@ -463,6 +466,7 @@ $('#bitrate').onchange=()=>saveSet({bitrate_kbps:+$('#bitrate').value},'Bitrate 
 $('#ingest').onchange=()=>saveSet({ingest:$('#ingest').value},'Server saved (next stream)');
 $('#ytingest').onchange=()=>saveSet({yt_ingest:$('#ytingest').value},'YouTube server saved (next stream)');
 $('#twon').onchange=()=>saveSet({twitch_on:$('#twon').checked},$('#twon').checked?'Twitch on (next stream)':'Twitch off (next stream)');
+$('#ns').onchange=()=>saveSet({noise_removal:$('#ns').checked},$('#ns').checked?'Removing background noise from the mic':'Noise removal off');
 $('#micon').onchange=()=>saveSet({mic_on:$('#micon').checked},$('#micon').checked?'Mic included (switches live)':'Mic off: game audio only');
 const TUNE=[['sens','voice_min_db',v=>v+' dB'],['att','attack_ms',v=>v+' ms'],['hold','hold_ms',v=>v+' ms'],['rel','release_ms',v=>(v/1000).toFixed(2)+' s']];
 TUNE.forEach(([id,key,f])=>{const el=$('#'+id);el.oninput=()=>{$('#'+id+'v').textContent=f(el.value)};el.onchange=()=>saveSet({[key]:+el.value},'Saved: '+f(el.value))});

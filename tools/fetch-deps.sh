@@ -14,6 +14,8 @@ fetch() { # dir url commit
 # faac 3.0.1 (LGPL-2.1): the AAC encoder
 fetch faac           https://github.com/FreewareAdvancedAudio/faac.git abe837f95ef10b4c51eb5b4c7723ab5530d3c4e0
 fetch ps5-discord-ng https://github.com/geodox/ps5-discord-ng.git     39c15c6c6a63158e13da82fd6709105e205bff16  # reference only
+# RNNoise (BSD-3): mic noise removal; the payload Makefile builds it (model: rnnoise-model/)
+fetch rnnoise        https://github.com/xiph/rnnoise.git              70f1d256acd4b34a572f999a05c87bf00b67730d
 
 # Only the encoder library, AAC-LC, stereo.
 opts="--buildtype=release --default-library=static -Ddecoder=false -Dfrontend=false \

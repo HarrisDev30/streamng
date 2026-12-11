@@ -30,6 +30,8 @@ typedef struct {
   long relags;        /* times the lag was measured and changed */
   float threshold_db; /* level the mic must pass to count as talking right now */
   long frames_out;
+  int noise_removal;  /* 1 running, 0 off, -1 the model would not load */
+  float ns_load;      /* noise removal CPU time, % of one core */
 } mic_mix_stats_t;
 
 mic_mix_t *mic_mix_new(void);
@@ -47,6 +49,11 @@ void mic_mix_set_game_off(mic_mix_t *m, int off);
  * attack = how fast the game dips, hold = how long it stays down after you
  * stop, release = how fast it comes back; voice_min_db = the quietest level
  * that counts as talking (the mic must also be 12 dB above its own noise). */
+/* Noise removal (RNNoise) on the separated mic: on/off. The mic then runs
+ * 30 ms behind the game, and talking is judged on the cleaned mic. The model
+ * loads at the first pull with it on; if it can't, it stays off (stats -1). */
+void mic_mix_set_noise_removal(mic_mix_t *m, int on);
+
 void mic_mix_set_timing(mic_mix_t *m, int attack_ms, int hold_ms, int release_ms, float voice_min_db);
 
 void mic_mix_push_game(mic_mix_t *m, uint64_t counter, const float *pcm, int frames);

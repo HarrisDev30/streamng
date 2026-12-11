@@ -44,6 +44,8 @@ typedef struct {
   int mix_offset;
   int mix_lag;      /* (ducking) samples the PS5 mix runs behind the game: 256 with a mic in it, 0 without */
   float mic_threshold_db; /* (ducking) level the mic must pass to count as talking */
+  int noise_removal;  /* (ducking) 1 removing background noise from the mic, 0 off, -1 couldn't start */
+  float ns_load;      /* (ducking) its CPU time, % of one core */
   long uptime_s, frames, reconnects, video_dropped, queue_ms, silence_chunks, audio_errors, pauses;
   double fps, kbps, audio_s;
   char last_error[160];
@@ -87,5 +89,7 @@ int streamer_mic_unavailable(void); /* profile 0 wouldn't open; retrying */
 void streamer_set_mic_levels(float duck_db, float mic_gain_db);
 /* Ducking feel: fade down / hold / fade back up (ms), quietest level that counts as talking (dBFS). */
 void streamer_set_duck_timing(int attack_ms, int hold_ms, int release_ms, float voice_min_db);
+/* Remove background noise from the separated mic (RNNoise; default off). */
+void streamer_set_noise_removal(int on);
 
 #endif

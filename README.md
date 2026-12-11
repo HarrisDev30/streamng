@@ -22,7 +22,8 @@ encrypted connection. You control it from your phone's browser.
 - **Mic commentary with game ducking**: include your mic (a headset on the
   controller, the controller's own mic, or a USB headset or mic). The game
   plays at full volume and dips only while you talk; mic volume, how far the
-  game dips, and a mute button are on the control page.
+  game dips, and a mute button are on the control page. Optional background
+  noise removal (RNNoise) takes fans, hum and clicks out of your mic.
 - **Scenes**: full-screen pictures viewers see instead of the game, like
   OBS scenes. Make your own on your phone (*Starting soon*, *Be right back*,
   an ending screen, anything) from templates, colors, gradients, your own photo
@@ -144,6 +145,11 @@ YouTube Studio first.
    tab's mic meter shows that level), how fast the game dips, how long it
    holds through pauses, and how fast it comes back, with a reset button.
    Changes apply live.
+5. Optional: turn on **Remove background noise** (Setup → Microphone, off by
+   default). RNNoise cleans your voice before it's mixed in, so fans, hum and
+   key clicks don't reach viewers or dip the game. Your voice arrives 30 ms
+   later, which nobody notices; the setting shows how much CPU it uses while
+   streaming.
 
 Tested with a USB headset (a wireless headset's USB dongle). A headset on the
 controller and the controller's own mic go through the same PS5 mix, so they
@@ -286,7 +292,8 @@ matching, so, rather than playing the game twice, the stream sends the PS5's
 own mix until they match again. If it stays that way, stop and start the
 stream.
 
-**The game dips when I'm not talking** (fans, TV sound, keyboard). Under
+**The game dips when I'm not talking** (fans, TV sound, keyboard). Turn on
+**Remove background noise** first. If it still happens, under
 **Fine-tune ducking**, move **Sensitivity** right until the white mark on the
 mic meter sits just above where the meter rests while you're quiet.
 
@@ -313,7 +320,7 @@ and `python3`.
 
 ```sh
 git clone <this repository> ps5-twitch && cd ps5-twitch
-tools/fetch-deps.sh                     # once: downloads and builds faac
+tools/fetch-deps.sh                     # once: downloads and builds faac, fetches RNNoise
 make -C twitch-ng BUILD=1               # -> twitch-ng/twitch-ng1.elf
 make -C twitch-ng PREVIEW=0 BUILD=1     # -> twitch-ng/twitch-ng-nopreview1.elf
 ```
@@ -327,11 +334,12 @@ faac for your PC, which the tests in `tools/host_*.c` use.
 | Path | What it is |
 |---|---|
 | `twitch-ng/` | The daemon (`main.c`) and the control page (`web/index.html`, embedded at build time) |
-| `common/` | Capture, AAC encoding, FLV muxing, RTMP/RTMPS (one connection per destination), TLS, Twitch API, encrypted vault, game and focus detection, HTTP server, mic separation and ducking (`mic_mix.c`), DNS fallback (`net_resolve.c`), scene clip encoder (`scene_enc.c`) |
+| `common/` | Capture, AAC encoding, FLV muxing, RTMP/RTMPS (one connection per destination), TLS, Twitch API, encrypted vault, game and focus detection, HTTP server, mic separation, noise removal and ducking (`mic_mix.c`), DNS fallback (`net_resolve.c`), scene clip encoder (`scene_enc.c`) |
 | `twitch-ng/scenes.c` | Custom scenes: storage, upload, rules (files in `/data/twitch-ng/scenes/`); fades are built by `common/h264_fade.c` |
 | `assets/` | The built-in "Be right back" clip |
-| `tools/` | Dependency script, page embedder, clip generator, PC-side tests: `host_rtmp_test.c` (one or two destinations, game/scene switching), `scene_clip.c` (picture to scene clip), `host_daemon/run.sh` (the daemon and control page on a PC with the PS5 parts simulated), `host_streamer/` (the streamer with a simulated capture) |
-| `third_party/cjson/` | cJSON (vendored); faac is fetched by `tools/fetch-deps.sh` |
+| `tools/` | Dependency script, page embedder, clip generator, PC-side tests: `host_rtmp_test.c` (one or two destinations, game/scene switching), `scene_clip.c` (picture to scene clip), `host_daemon/run.sh` (the daemon and control page on a PC with the PS5 parts simulated), `host_streamer/` (the streamer with a simulated capture), `mix_replay.c` (replays raw mic/game feeds through the mixer) |
+| `third_party/cjson/` | cJSON (vendored); faac and RNNoise are fetched by `tools/fetch-deps.sh` |
+| `third_party/rnnoise-model/` | RNNoise's small model, built into the payload (made by `tools/make_rnnoise_model.sh`; see its `SOURCE`) |
 | `third_party/minih264/` | minih264 H.264 encoder for scenes (vendored, CC0; see its `SOURCE`) |
 
 ## License
@@ -344,6 +352,7 @@ later** (see [`LICENSE`](LICENSE)). It includes or builds on:
 - [faac](https://github.com/FreewareAdvancedAudio/faac) (LGPL-2.1-or-later):
   AAC encoder
 - [cJSON](https://github.com/DaveGamble/cJSON) (MIT)
+- [RNNoise](https://github.com/xiph/rnnoise) (BSD-3-Clause): mic noise removal
 - [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) (GPLv3+):
   toolchain and runtime
 

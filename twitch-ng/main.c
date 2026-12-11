@@ -41,9 +41,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.4-faac-nopreview"
+#define VERSION "7.5-faac-nopreview"
 #else
-#define VERSION "7.4-faac"
+#define VERSION "7.5-faac"
 #endif
 
 /* ---------------- settings ---------------- */
@@ -65,8 +65,9 @@ static struct {
   int attack_ms, hold_ms, release_ms; /* ducking: fade down, hold after talking, fade back up */
   double voice_min_db; /* sensitivity: quietest level that counts as talking */
   int transitions;     /* fade between the game and scenes */
+  int noise_removal;   /* RNNoise on the separated mic */
 } g_set = {"rtmps://ingest.global-contribute.live-video.net/app", 6000, 1, 0, 1, 1, 0, YT_INGEST_RTMPS, "", 0, -12, 8,
-           20, 300, 500, -60, 1};
+           20, 300, 500, -60, 1, 0};
 
 /* Read one bounded number from a settings object (settings.json or a request). */
 static void num_setting(cJSON *o, const char *name, double lo, double hi, double *dst) {
@@ -107,6 +108,7 @@ static void settings_save_locked(void) {
   cJSON_AddNumberToObject(j, "release_ms", g_set.release_ms);
   cJSON_AddNumberToObject(j, "voice_min_db", g_set.voice_min_db);
   cJSON_AddBoolToObject(j, "transitions", g_set.transitions);
+  cJSON_AddBoolToObject(j, "noise_removal", g_set.noise_removal);
   char *s = cJSON_Print(j);
   FILE *f = fopen(SETTINGS ".tmp", "w");
   if (f && s) {
@@ -147,6 +149,7 @@ static void settings_load(void) {
     g_set.mic_gain_db = x->valuedouble;
   duck_settings(j);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "transitions"))) g_set.transitions = cJSON_IsTrue(x);
+  if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
   cJSON_Delete(j);
 }
 
@@ -315,6 +318,8 @@ static char *json_status(void) {
   cJSON_AddNumberToObject(st, "mix_offset", s.mix_offset);
   cJSON_AddNumberToObject(st, "mix_lag", s.mix_lag);
   cJSON_AddNumberToObject(st, "mic_threshold_db", s.mic_threshold_db);
+  cJSON_AddNumberToObject(st, "noise_removal", s.noise_removal);
+  cJSON_AddNumberToObject(st, "ns_load", s.ns_load);
   cJSON_AddNumberToObject(st, "brb_reason", s.brb_reason);
   cJSON_AddStringToObject(st, "scene", s.scene);
   cJSON_AddNumberToObject(st, "ending_s", g_ending_until ? (double)(g_ending_until > time(NULL) ? g_ending_until - time(NULL) : 0) : -1);
@@ -379,6 +384,7 @@ static char *json_status(void) {
   cJSON_AddNumberToObject(se, "release_ms", g_set.release_ms);
   cJSON_AddNumberToObject(se, "voice_min_db", g_set.voice_min_db);
   cJSON_AddBoolToObject(se, "transitions", g_set.transitions);
+  cJSON_AddBoolToObject(se, "noise_removal", g_set.noise_removal);
   pthread_mutex_unlock(&g_smtx);
   scenes_status(j);
   cJSON_AddStringToObject(j, "version", VERSION);
@@ -601,12 +607,14 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "mic_gain_db")) && x->valuedouble >= -10 && x->valuedouble <= 20)
       g_set.mic_gain_db = x->valuedouble;
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "transitions"))) g_set.transitions = cJSON_IsTrue(x);
+    if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
     streamer_set_auto_brb(g_set.auto_brb);
     streamer_set_transitions(g_set.transitions);
     streamer_set_mic(g_set.mic_on);
     duck_settings(body);
     streamer_set_mic_levels((float)g_set.duck_db, (float)g_set.mic_gain_db);
     streamer_set_duck_timing(g_set.attack_ms, g_set.hold_ms, g_set.release_ms, (float)g_set.voice_min_db);
+    streamer_set_noise_removal(g_set.noise_removal);
     settings_save_locked();
     pthread_mutex_unlock(&g_smtx);
     http_reply_json(r, 200, msg_json(1, "saved (quality changes apply to the next stream)"));
@@ -796,6 +804,7 @@ int main(void) {
   streamer_set_mic(g_set.mic_on);
   streamer_set_mic_levels((float)g_set.duck_db, (float)g_set.mic_gain_db);
   streamer_set_duck_timing(g_set.attack_ms, g_set.hold_ms, g_set.release_ms, (float)g_set.voice_min_db);
+  streamer_set_noise_removal(g_set.noise_removal);
   import_old_key();
   scenes_init(DIR "/scenes");
   slog("[boot] settings loaded\n");

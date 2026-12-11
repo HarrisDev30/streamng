@@ -1,0 +1,14 @@
+RNNoise (https://github.com/xiph/rnnoise), BSD-3-Clause (COPYING), by Jean-Marc Valin,
+Xiph.Org, Mozilla, Amazon and others. Used to remove background noise from the mic.
+
+- The library source is fetched by tools/fetch-deps.sh into third_party/rnnoise
+  (commit 70f1d256acd4b34a572f999a05c87bf00b67730d), unchanged.
+- This folder holds the model, made by tools/make_rnnoise_model.sh from Xiph's
+  published model rnnoise_data-0a8755f8e2d834eff6a54714ecc7d75f9932e845df35f8b59bc52a7cfe6e8b37.tar.gz
+  (that name is its sha256), "little" variant:
+  - rnnoise_small.bin: its weights as an RNNoise weight blob, without the float
+    copies of the layers that also have 8-bit weights (RNNoise then runs those
+    layers on the 8-bit weights). sha256 69fbd33c10d90e294673427f71fc4a592398d847efb2db19c99484f88b9343e4
+  - rnnoise_data.c / rnnoise_data.h: the model's setup code, weight arrays removed.
+  The payload embeds the blob (common/rnnoise_model.c) and loads it with
+  rnnoise_model_from_buffer(); RNNoise is built with -DUSE_WEIGHTS_FILE.

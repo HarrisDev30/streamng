@@ -18,6 +18,7 @@ third_party/build-faac/
 third_party/build-faac-host/
 third_party/prefix/
 third_party/prefix-host/
+third_party/rnnoise/
 
 # secrets never belong here
 *.key

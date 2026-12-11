@@ -1,6 +1,6 @@
 /* Drives the real streamer through game -> scenes -> game with the fake capture.
  * Usage: host_streamer_test capdir sceneA.scn sceneA_in.scn sceneB.scn sceneB_in.scn rtmp://host/app key
- * (a fade-in path may be "-" for none). TRANSITIONS=0 turns fades off. */
+ * (a fade-in path may be "-" for none). TRANSITIONS=0 turns fades off, NOISE_REMOVAL=1 turns it on. */
 #include "scene_enc.h"
 #include "stream_log.h"
 #include "streamer.h"
@@ -48,8 +48,8 @@ static void at(double t, const char *what) {
       next += 1;
       streamer_status_t s;
       streamer_status(&s);
-      printf("[%5.1f] mix: ducking %d fallback %d cancel %.0f dB offset %d voice %d mic %.0f dB duck %.0f dB scene '%s'\n", el(),
-             s.mic_ducking, s.mix_fallback, s.mix_cancel_db, s.mix_offset, s.voice, s.mic_db, s.duck_now_db, s.scene);
+      printf("[%5.1f] mix: ducking %d fallback %d cancel %.0f dB offset %d voice %d mic %.0f dB duck %.0f dB noise removal %d (%.2f%%) scene '%s'\n", el(),
+             s.mic_ducking, s.mix_fallback, s.mix_cancel_db, s.mix_offset, s.voice, s.mic_db, s.duck_now_db, s.noise_removal, s.ns_load, s.scene);
     }
   }
   printf("[%5.1f] === %s\n", el(), what);
@@ -59,6 +59,7 @@ static void at(double t, const char *what) {
 int main(int argc, char **argv) {
   if (argc < 8) { fprintf(stderr, "usage\n"); return 2; }
   if (getenv("TRANSITIONS")) streamer_set_transitions(atoi(getenv("TRANSITIONS")));
+  if (getenv("NOISE_REMOVAL")) streamer_set_noise_removal(atoi(getenv("NOISE_REMOVAL")));
   signal(SIGPIPE, SIG_IGN);
   if (fake_avcap_load(argv[1])) { fprintf(stderr, "capdir\n"); return 1; }
   clock_gettime(CLOCK_MONOTONIC, &g_t0);

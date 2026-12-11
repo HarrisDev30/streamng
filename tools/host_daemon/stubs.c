@@ -130,3 +130,4 @@ int streamer_mic_muted(void) { return 0; }
 int streamer_mic_unavailable(void) { return 0; }
 void streamer_set_mic_levels(float a, float b) { (void)a; (void)b; }
 void streamer_set_duck_timing(int a, int h, int r, float v) { (void)a; (void)h; (void)r; (void)v; }
+void streamer_set_noise_removal(int on) { printf("[sim] noise removal %s\n", on ? "on" : "off"); }
