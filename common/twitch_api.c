@@ -240,7 +240,7 @@ static void *poll_thread(void *arg) {
 }
 
 int twitch_login_start(char *user_code, size_t ucap, char *uri, size_t urcap, char *msg, size_t mcap) {
-  char cid[64], body[600], err[160], scopes[400];
+  char cid[64], body[600], err[160] = "", scopes[400];
   pthread_mutex_lock(&g_vmtx);
   snprintf(cid, sizeof cid, "%s", g_v.client_id);
   pthread_mutex_unlock(&g_vmtx);
@@ -263,8 +263,17 @@ int twitch_login_start(char *user_code, size_t ucap, char *uri, size_t urcap, ch
                          "application/x-www-form-urlencoded", body, &resp, err, sizeof err);
   cJSON *j = resp ? cJSON_Parse(resp) : NULL;
   if (st != 200 || !j || !jstr(j, "device_code")) {
-    snprintf(msg, mcap, "Twitch refused the login request (%d%s%s)", st,
-             j && jstr(j, "message") ? ": " : "", j && jstr(j, "message") ? jstr(j, "message") : err);
+    const char *tm = j ? jstr(j, "message") : NULL;
+    char low[64] = "";
+    for (size_t i = 0; tm && tm[i] && i < sizeof low - 1; i++) low[i] = (char)(tm[i] >= 'A' && tm[i] <= 'Z' ? tm[i] + 32 : tm[i]);
+    if (st == 400 && strstr(low, "invalid client"))
+      /* Twitch doesn't know this client ID: usually the Client Secret was
+         pasted, or the app's Client Type is Confidential */
+      snprintf(msg, mcap, "Twitch didn't accept the Client ID. Paste the app's Client ID again (not the Client Secret) and check its Client Type is Public");
+    else {
+      const char *why = tm ? tm : err;
+      snprintf(msg, mcap, "Twitch refused the login request (%d%s%s)", st, why[0] ? ": " : "", why);
+    }
     cJSON_Delete(j);
     free(resp);
     return -1;

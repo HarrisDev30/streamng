@@ -263,6 +263,16 @@ The stream shows "Be right back" until capture is allowed again.
 **Sending a new build runs the old one.** Some loaders (Payload Manager) keep
 the first upload of a file name. Give each new build a different file name.
 
+**Twitch: "Twitch didn't accept the Client ID".** Twitch doesn't recognise
+what was saved as the Client ID (older builds show "400: invalid client").
+Open your app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps)
+→ **Manage**:
+- Copy the **Client ID**, not the **Client Secret** (both are long strings on
+  the same page), and paste it into the Setup tab again with no spaces.
+- **Client Type** must be **Public**. If the app was created as
+  Confidential, create a new app with Client Type **Public** and use its
+  Client ID.
+
 **The category doesn't change with my game.** The daemon reads the game's name
 from the console and searches Twitch's categories for it. The Channel tab
 shows what happened (for example "no Twitch category found"). If there's no
