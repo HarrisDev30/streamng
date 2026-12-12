@@ -44,6 +44,8 @@ encrypted connection. You control it from your phone's browser.
   server, while the YouTube app stays blocked.
 - **Recovers on its own**: reconnects if the network drops, and the control
   page comes back after rest mode.
+- **Bug reports**: turn on detailed logging, then make a report
+  laid out for a GitHub issue, with personal details taken out.
 
 ## Requirements
 
@@ -316,10 +318,39 @@ or use a wired connection. When streaming to both, your upload has to carry
 the stream twice; the Health card shows each destination's upload rate and
 dropped frames, so you can see which one is struggling.
 
-**Logs.** The daemon writes `/data/twitch-ng/daemon.log` on the PS5 (it keeps
-adding to it and starts a new file past 512 KB, keeping the previous one as
-`daemon.log.1`), plus `boot.log`, one line per startup step, which shows how
-far it got if a start ever fails. Read them over your FTP server.
+**Logs.** The daemon writes `/data/twitch-ng/daemon.log` on the PS5, with
+times in UTC. It keeps adding to it and starts a new file past 512 KB (or 2 MB
+while it's running), keeping the previous one as `daemon.log.1`. It also writes
+`boot.log`, one line per startup step, which shows how far it got if a start
+ever fails. The bug report below includes both, so you rarely need to read
+them yourself; if you do, use your FTP server.
+
+## Reporting a problem
+
+1. On the control page, open **Setup → Help & bug reports** and turn on
+   **Detailed logging**. It logs more about connections, the mic mix and the
+   console, and turns itself off after 3 days.
+2. Make the problem happen again.
+3. Tap **Make a bug report**, read it, then tap **Copy** (or **Download**).
+4. Tap **Open a GitHub issue** and paste the report into the **Bug report**
+   box, and say how you jailbreak and what you load.
+
+**What the report contains:** the twitch-ng version; the PS5 type (original,
+Slim or Pro, disc or digital) and firmware; jailbreak tools and payloads it
+can see on the console (from process names and their folders, such as
+`/data/etaHEN`); your settings as on/off values; the stream's state right now;
+recent errors; the startup steps; and the end of the log.
+
+**What it leaves out:** stream keys, Twitch tokens and the client ID (only
+whether each is set), your Twitch name and ID, scene names, IP addresses (as
+`<lan-ip>` or `<public-ip>`, except well-known DNS servers like 1.1.1.1),
+custom server names, the region digits of the model number, and the console's
+serial number and IDs, which it never reads. It's still worth a read before
+you post, since issues are public.
+
+If the control page won't open at all, copy the end of `daemon.log` over FTP
+and paste it into the issue, after taking out your Twitch name and anything
+else personal (that file isn't cleaned up the way the report is).
 
 ## Building from source
 
@@ -344,10 +375,10 @@ faac for your PC, which the tests in `tools/host_*.c` use.
 | Path | What it is |
 |---|---|
 | `twitch-ng/` | The daemon (`main.c`) and the control page (`web/index.html`, embedded at build time) |
-| `common/` | Capture, AAC encoding, FLV muxing, RTMP/RTMPS (one connection per destination), TLS, Twitch API, encrypted vault, game and focus detection, HTTP server, mic separation, noise removal and ducking (`mic_mix.c`), DNS fallback (`net_resolve.c`), scene clip encoder (`scene_enc.c`) |
+| `common/` | Capture, AAC encoding, FLV muxing, RTMP/RTMPS (one connection per destination), TLS, Twitch API, encrypted vault, game and focus detection, HTTP server, mic separation, noise removal and ducking (`mic_mix.c`), DNS fallback (`net_resolve.c`), scene clip encoder (`scene_enc.c`), bug reports (`diag.c`; the PS5-only parts in `diag_sys.c`, the jailbreak and payload signs in `diag_markers.h`) |
 | `twitch-ng/scenes.c` | Custom scenes: storage, upload, rules (files in `/data/twitch-ng/scenes/`); fades are built by `common/h264_fade.c` |
 | `assets/` | The built-in "Be right back" clip |
-| `tools/` | Dependency script, page embedder, clip generator, PC-side tests: `host_rtmp_test.c` (one or two destinations, game/scene switching), `scene_clip.c` (picture to scene clip), `host_daemon/run.sh` (the daemon and control page on a PC with the PS5 parts simulated), `host_streamer/` (the streamer with a simulated capture), `mix_replay.c` (replays raw mic/game feeds through the mixer) |
+| `tools/` | Dependency script, page embedder, clip generator, PC-side tests: `host_rtmp_test.c` (one or two destinations, game/scene switching), `scene_clip.c` (picture to scene clip), `host_daemon/run.sh` (the daemon and control page on a PC with the PS5 parts simulated), `host_streamer/` (the streamer with a simulated capture), `mix_replay.c` (replays raw mic/game feeds through the mixer), `diag_test.c` (checks that bug reports leave out personal details) |
 | `third_party/cjson/` | cJSON (vendored); faac and RNNoise are fetched by `tools/fetch-deps.sh` |
 | `third_party/rnnoise-model/` | RNNoise's small model, built into the payload (made by `tools/make_rnnoise_model.sh`; see its `SOURCE`) |
 | `third_party/minih264/` | minih264 H.264 encoder for scenes (vendored, CC0; see its `SOURCE`) |

@@ -9,4 +9,13 @@ void log_sync(void); /* flush the log to disk (startup checkpoints) */
 void slog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void notify(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
+/* Detailed logging (the "Detailed logging" setting, for bug reports): dlog()
+ * lines are tagged [dbg] and cost only a flag check while it is off. */
+void log_set_debug(int on);
+int log_debug_on(void);
+#define dlog(fmt, ...)                                       \
+  do {                                                       \
+    if (log_debug_on()) slog("[dbg] " fmt, ##__VA_ARGS__); \
+  } while (0)
+
 #endif

@@ -11,5 +11,5 @@ mkdir -p "$data" "$out"
 python3 "$root/tools/embed_html.py" "$root/twitch-ng/web/index.html" "$out/web_index.h"
 gcc -O1 -g -msse2 -DDIR="\"$data\"" -I"$root/common" -I"$root/third_party/cjson" -I"$out" -w \
   "$root/twitch-ng/main.c" "$root/twitch-ng/scenes.c" "$root/common/scene_enc.c" "$root/common/http_server.c" \
-  "$root/common/net_resolve.c" "$root/third_party/cjson/cJSON.c" "$here/stubs.c" -lpthread -lm -o "$out/twitch-ng-host"
+  "$root/common/net_resolve.c" "$root/common/diag.c" "$root/third_party/cjson/cJSON.c" "$here/stubs.c" -lpthread -lm -o "$out/twitch-ng-host"
 exec "$out/twitch-ng-host"

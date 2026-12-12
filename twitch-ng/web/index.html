@@ -321,6 +321,18 @@ a{color:#bf94ff}
     </div>
     <button id="logout" class="b" style="display:none;margin-top:8px">Log out</button>
   </div>
+  <div class="card">
+    <h2>Help &amp; bug reports</h2>
+    <div class="toggle"><span>Detailed logging</span><input type="checkbox" id="dbg"></div>
+    <div class="muted">Logs more about connections, the mic mix and the console, so a bug report shows what went wrong. Turn it on, make the problem happen again, then make a report. It turns itself off after 3 days. <span id="dbgstate"></span></div>
+    <button id="mkrep" class="b" style="margin-top:12px">Make a bug report</button>
+    <div id="repbox" style="display:none;margin-top:10px">
+      <div class="muted">Read it before you post it. It leaves out your stream keys, Twitch name, IP addresses and the console's serial number. Remove anything else you don't want public, and fill in how you jailbroke your PS5.</div>
+      <textarea id="reptext" rows="12" readonly spellcheck="false" style="margin-top:8px;font:12px/1.35 ui-monospace,Menlo,Consolas,monospace;white-space:pre;overflow:auto"></textarea>
+      <div class="row" style="margin-top:8px;gap:8px;flex-wrap:wrap"><button id="repcopy" class="b pri">Copy</button><button id="repdl" class="b">Download</button><a id="repissue" class="b" style="display:none;text-decoration:none" target="_blank" rel="noopener">Open a GitHub issue</a></div>
+      <div class="muted" id="rephow" style="margin-top:6px"></div>
+    </div>
+  </div>
 </section>
 </main>
 <div id="sheet"><div class="in">
@@ -430,6 +442,8 @@ async function refresh(){
   $('#catstatus').textContent=S.game.category_status||'';
   $('#keystate').textContent=tw.key_set?'A stream key is saved.':'No stream key saved yet.';
   $('#ytkeystate').textContent=yt.key_set?'A YouTube stream key is saved.':'No YouTube stream key saved yet.';$('#rmytkey').style.display=yt.key_set?'inline-block':'none';
+  $('#dbg').checked=!!se.debug_log;$('#dbgstate').textContent=se.debug_log?'On, '+(se.debug_left_s>=86400?Math.floor(se.debug_left_s/86400)+' d '+Math.floor(se.debug_left_s%86400/3600)+' h':Math.max(1,Math.floor(se.debug_left_s/3600))+' h')+' left.':'';
+  if(S.issues_url){$('#repissue').href=S.issues_url;$('#repissue').style.display='inline-block'}
   $('#twon').checked=se.twitch_on;$('#yton').checked=se.youtube_on;$('#micon').checked=!!se.mic_on;$('#ns').checked=!!se.noise_removal;
   $('#nsstate').textContent=!st.running||!st.mic_ducking||!se.noise_removal?'':st.noise_removal<0?'It could not start on this console, so the mic is sent as is.':st.noise_removal>0?'Working now ('+(+st.ns_load||0).toFixed(1)+'% of one CPU core).':'';
   if(document.activeElement!==$('#duck')){$('#duck').value=se.duck_db;}$('#duckv').textContent=(+$('#duck').value===0?'off':$('#duck').value+' dB');
@@ -466,6 +480,19 @@ $('#bitrate').onchange=()=>saveSet({bitrate_kbps:+$('#bitrate').value},'Bitrate 
 $('#ingest').onchange=()=>saveSet({ingest:$('#ingest').value},'Server saved (next stream)');
 $('#ytingest').onchange=()=>saveSet({yt_ingest:$('#ytingest').value},'YouTube server saved (next stream)');
 $('#twon').onchange=()=>saveSet({twitch_on:$('#twon').checked},$('#twon').checked?'Twitch on (next stream)':'Twitch off (next stream)');
+$('#dbg').onchange=()=>saveSet({debug_log:$('#dbg').checked},$('#dbg').checked?'Detailed logging on for 3 days':'Detailed logging off');
+$('#mkrep').onclick=async()=>{const b=$('#mkrep');b.disabled=true;b.textContent='Making the report…';
+  try{const r=await fetch('/api/diag/report');if(!r.ok)throw new Error('error '+r.status);$('#reptext').value=await r.text();$('#repbox').style.display='block';
+    $('#rephow').textContent=S&&S.issues_url?'Copy it, then open a GitHub issue and paste it into the report box.':'Copy or download it to share it.';$('#reptext').scrollTop=0}
+  catch(e){toast('Could not make the report: '+e.message)}b.disabled=false;b.textContent='Make a bug report'};
+/* The page is plain http on a home address, where the browser's clipboard API is
+   blocked, so copy the old way: select the text and run the copy command. */
+$('#repcopy').onclick=()=>{const t=$('#reptext');let ok=false;
+  try{if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t.value);ok=true}}catch(e){}
+  if(!ok){t.removeAttribute('readonly');t.focus();t.select();t.setSelectionRange(0,t.value.length);try{ok=document.execCommand('copy')}catch(e){}t.setAttribute('readonly','');t.blur()}
+  toast(ok?'Report copied':'Select the text and copy it by hand')};
+$('#repdl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([$('#reptext').value],{type:'text/markdown'}));
+  a.download='twitch-ng-report.md';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)};
 $('#ns').onchange=()=>saveSet({noise_removal:$('#ns').checked},$('#ns').checked?'Removing background noise from the mic':'Noise removal off');
 $('#micon').onchange=()=>saveSet({mic_on:$('#micon').checked},$('#micon').checked?'Mic included (switches live)':'Mic off: game audio only');
 const TUNE=[['sens','voice_min_db',v=>v+' dB'],['att','attack_ms',v=>v+' ms'],['hold','hold_ms',v=>v+' ms'],['rel','release_ms',v=>(v/1000).toFixed(2)+' s']];

@@ -775,6 +775,19 @@ static void stats(const char *label, long t) {
        label, s, g_paused ? "PAUSED" : "live", g_mux.v_frames, g_mux.v_frames / s, g_mux.v_keys,
        g_mux.v_rebases, g_placeholder_frames, g_pauses, g_cap_reopens,
        g_mux.aus_out * 1024 / 48000.0, g_mux.a_silence_chunks, g_audio_errors, net);
+  if (log_debug_on()) {
+    dlog("[stream] blocked capture reads %ld, audio reopens %ld\n", g_blocked_reads, g_audio_reopens);
+    pthread_mutex_lock(&g_mx_mtx);
+    if (g_mx && g_mic_dual) {
+      mic_mix_stats_t ms;
+      mic_mix_stats(g_mx, &ms);
+      dlog("[mix] lag %d offset %d k %.3f cancel %.0f dB fallback %d resyncs %ld relags %ld | voice %d mic %.0f dB "
+           "threshold %.0f dB game %.1f dB | noise removal %d (%.2f%% CPU)\n",
+           ms.lag, ms.offset, ms.game_in_mix, ms.cancel_db, ms.fallback, ms.resyncs, ms.relags, ms.voice, ms.mic_db,
+           ms.threshold_db, ms.duck_db, ms.noise_removal, ms.ns_load);
+    }
+    pthread_mutex_unlock(&g_mx_mtx);
+  }
 }
 
 static void reset_counters(void) {

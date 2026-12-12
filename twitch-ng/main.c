@@ -11,6 +11,7 @@
  */
 
 #include "cJSON.h"
+#include "diag.h"
 #include "game_detect.h"
 #include "http_server.h"
 #include "net_resolve.h"
@@ -41,10 +42,12 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.5-faac-nopreview"
+#define VERSION "7.6-faac-nopreview"
 #else
-#define VERSION "7.5-faac"
+#define VERSION "7.6-faac"
 #endif
+#define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
+#define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
 
 /* ---------------- settings ---------------- */
 
@@ -66,8 +69,11 @@ static struct {
   double voice_min_db; /* sensitivity: quietest level that counts as talking */
   int transitions;     /* fade between the game and scenes */
   int noise_removal;   /* RNNoise on the separated mic */
+  int debug_log;       /* detailed logging, for bug reports */
+  long debug_until;    /* ...until this unix time */
 } g_set = {"rtmps://ingest.global-contribute.live-video.net/app", 6000, 1, 0, 1, 1, 0, YT_INGEST_RTMPS, "", 0, -12, 8,
-           20, 300, 500, -60, 1, 0};
+           20, 300, 500, -60, 1, 0, 0, 0};
+static time_t g_started; /* when the daemon started */
 
 /* Read one bounded number from a settings object (settings.json or a request). */
 static void num_setting(cJSON *o, const char *name, double lo, double hi, double *dst) {
@@ -109,6 +115,8 @@ static void settings_save_locked(void) {
   cJSON_AddNumberToObject(j, "voice_min_db", g_set.voice_min_db);
   cJSON_AddBoolToObject(j, "transitions", g_set.transitions);
   cJSON_AddBoolToObject(j, "noise_removal", g_set.noise_removal);
+  cJSON_AddBoolToObject(j, "debug_log", g_set.debug_log);
+  cJSON_AddNumberToObject(j, "debug_until", (double)g_set.debug_until);
   char *s = cJSON_Print(j);
   FILE *f = fopen(SETTINGS ".tmp", "w");
   if (f && s) {
@@ -150,6 +158,8 @@ static void settings_load(void) {
   duck_settings(j);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "transitions"))) g_set.transitions = cJSON_IsTrue(x);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
+  if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "debug_log"))) g_set.debug_log = cJSON_IsTrue(x);
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "debug_until"))) g_set.debug_until = (long)x->valuedouble;
   cJSON_Delete(j);
 }
 
@@ -261,6 +271,28 @@ static void set_category_for(const char *game) {
   slog("[category] %s -> %s (%d)\n", game, cname, st);
 }
 
+/* Detailed logging: turn it off when its time is up; while on, note the
+ * console's temperatures and clock once a minute. */
+static void debug_tick(void) {
+  static time_t next_sample;
+  time_t now = time(NULL);
+  pthread_mutex_lock(&g_smtx);
+  if (g_set.debug_log && now >= g_set.debug_until) {
+    g_set.debug_log = 0;
+    g_set.debug_until = 0;
+    settings_save_locked();
+    log_set_debug(0);
+    slog("[debug] detailed logging off (its 3 days are up)\n");
+  }
+  pthread_mutex_unlock(&g_smtx);
+  if (log_debug_on() && now >= next_sample) {
+    next_sample = now + 60;
+    diag_console_t c;
+    diag_console(&c);
+    dlog("[console] CPU %d C, SoC %d C, CPU clock %ld MHz\n", c.cpu_temp, c.soc_temp, c.cpu_mhz);
+  }
+}
+
 static void *watcher(void *arg) {
   (void)arg;
   char tid[16], name[256], last_set[256] = "";
@@ -284,6 +316,7 @@ static void *watcher(void *arg) {
     }
 
     scenes_tick();
+    debug_tick();
 
     if (time(NULL) >= next_keepalive) { /* Twitch requires hourly validation */
       twitch_keepalive();
@@ -385,9 +418,13 @@ static char *json_status(void) {
   cJSON_AddNumberToObject(se, "voice_min_db", g_set.voice_min_db);
   cJSON_AddBoolToObject(se, "transitions", g_set.transitions);
   cJSON_AddBoolToObject(se, "noise_removal", g_set.noise_removal);
+  cJSON_AddBoolToObject(se, "debug_log", g_set.debug_log);
+  long left = g_set.debug_log ? g_set.debug_until - (long)time(NULL) : 0;
+  cJSON_AddNumberToObject(se, "debug_left_s", (double)(left > 0 ? left : 0));
   pthread_mutex_unlock(&g_smtx);
   scenes_status(j);
   cJSON_AddStringToObject(j, "version", VERSION);
+  cJSON_AddStringToObject(j, "issues_url", ISSUES_URL);
   char *out = cJSON_PrintUnformatted(j);
   cJSON_Delete(j);
   return out;
@@ -456,6 +493,109 @@ static const char *jget(cJSON *j, const char *k) {
 
 static void boot_mark(const char *step); /* below main()'s helpers */
 
+/* ---------------- bug report ---------------- */
+
+static const char *yn(int v) { return v ? "yes" : "no"; }
+
+/* The report for a GitHub issue (see diag.h): settings as on/off values,
+ * secrets only as "set" or not, and everything else through the scrubber. */
+static char *bug_report(void) {
+  diag_report_in_t in;
+  memset(&in, 0, sizeof in);
+  char login[64], disp[64], uid_[32], cid[64], line[600];
+  vault_t *v = twitch_vault_lock();
+  int key_set = v->stream_key[0] != 0, cid_set = v->client_id[0] != 0, logged = v->refresh_token[0] && v->user_id[0];
+  snprintf(login, sizeof login, "%s", v->login);
+  snprintf(disp, sizeof disp, "%s", v->display_name);
+  snprintf(uid_, sizeof uid_, "%s", v->user_id);
+  snprintf(cid, sizeof cid, "%s", v->client_id);
+  twitch_vault_unlock(0);
+  diag_scrub_add(&in.scrub, login, "<twitch-user>");
+  diag_scrub_add(&in.scrub, disp, "<twitch-user>");
+  diag_scrub_add(&in.scrub, uid_, "<twitch-id>");
+  diag_scrub_add(&in.scrub, cid, "<client-id>");
+  cJSON *sc = cJSON_CreateObject(); /* scene names are typed by the person */
+  scenes_status(sc);
+  cJSON *list = cJSON_GetObjectItem(cJSON_GetObjectItem(sc, "scenes"), "list"), *it;
+  int nscenes = cJSON_GetArraySize(list);
+  cJSON_ArrayForEach(it, list) {
+    cJSON *n = cJSON_GetObjectItem(it, "name");
+    if (cJSON_IsString(n)) diag_scrub_add(&in.scrub, n->valuestring, "<scene name>");
+  }
+
+  char *set = malloc(4096), *str = malloc(4096);
+  if (!set || !str) {
+    free(set);
+    free(str);
+    cJSON_Delete(sc);
+    return NULL;
+  }
+  size_t n = 0;
+#define ROW(buf, ...) n += (size_t)snprintf(buf + n, n < 4096 ? 4096 - n : 0, __VA_ARGS__)
+  pthread_mutex_lock(&g_smtx);
+  diag_scrub(&in.scrub, g_set.ingest, line, sizeof line);
+  ROW(set, "| Twitch | %s; logged in %s, client ID set %s, stream key set %s, test mode %s |\n",
+      g_set.twitch_on ? "on" : "off", yn(logged), yn(cid_set), yn(key_set), yn(g_set.test_mode));
+  ROW(set, "| Twitch server | %s |\n", line);
+  diag_scrub(&in.scrub, g_set.yt_ingest, line, sizeof line);
+  ROW(set, "| YouTube | %s; stream key set %s |\n", g_set.youtube_on ? "on" : "off", yn(g_yt_key_set));
+  ROW(set, "| YouTube server | %s |\n", line);
+  diag_scrub(&in.scrub, g_set.stream_dns, line, sizeof line);
+  ROW(set, "| DNS server for streaming | %s |\n", g_set.stream_dns[0] ? line : "not set");
+  ROW(set, "| Bitrate | %ld kbps |\n", g_set.bitrate_kbps);
+  ROW(set, "| Auto category / auto BRB / fades | %s / %s / %s |\n", yn(g_set.auto_category), yn(g_set.auto_brb),
+      yn(g_set.transitions));
+  ROW(set, "| Mic | %s; gain %.0f dB, game while talking %.0f dB, noise removal %s |\n", g_set.mic_on ? "on" : "off",
+      g_set.mic_gain_db, g_set.duck_db, yn(g_set.noise_removal));
+  ROW(set, "| Ducking timing | attack %d ms, hold %d ms, release %d ms, voice above %.0f dB |\n", g_set.attack_ms,
+      g_set.hold_ms, g_set.release_ms, g_set.voice_min_db);
+  ROW(set, "| Scenes | %d |\n", nscenes);
+  in.debug_on = g_set.debug_log;
+  in.debug_left_s = g_set.debug_log ? g_set.debug_until - (long)time(NULL) : 0;
+  pthread_mutex_unlock(&g_smtx);
+
+  streamer_status_t s;
+  streamer_status(&s);
+  n = 0;
+  if (!s.running) {
+    ROW(str, "| State | not streaming |\n");
+  } else {
+    ROW(str, "| State | %s for %ld s%s |\n", s.connected ? "live" : "connecting", (long)s.uptime_s,
+        s.paused ? ", showing a scene" : "");
+    ROW(str, "| Video | %.1f fps, %.0f kbps, %ld dropped, %ld pauses |\n", s.fps, s.kbps, (long)s.video_dropped,
+        (long)s.pauses);
+    for (int i = 0; i < s.n_out; i++) {
+      diag_scrub(&in.scrub, s.out[i].last_error, line, sizeof line);
+      ROW(str, "| %s | %s%s, %.0f kbps, queue %ld ms, %ld reconnects%s%s |\n", s.out[i].name,
+          s.out[i].connected ? "up" : "DOWN", s.out[i].tls ? " (TLS)" : "", s.out[i].kbps, (long)s.out[i].queue_ms,
+          (long)s.out[i].reconnects, line[0] ? ", last error: " : "", line);
+    }
+    ROW(str, "| Audio | %ld errors; mic %s, ducking %s, mix %s, cancel %.0f dB, lag %d, noise removal %s (%.1f%% CPU) |\n",
+        (long)s.audio_errors, s.mic_live ? "live" : "off", yn(s.mic_ducking), s.mix_fallback ? "FALLBACK" : "ok",
+        s.mix_cancel_db, s.mix_lag, s.noise_removal < 0 ? "failed" : yn(s.noise_removal), s.ns_load);
+  }
+  diag_scrub(&in.scrub, s.last_error, line, sizeof line);
+  if (line[0]) ROW(str, "| Last stream error | %s |\n", line);
+  pthread_mutex_lock(&g_gmtx);
+  if (g_game_tid[0]) ROW(str, "| Game | %s (%s) |\n", g_game_name, g_game_tid);
+  else ROW(str, "| Game | none detected |\n");
+  pthread_mutex_unlock(&g_gmtx);
+#undef ROW
+
+  in.version = VERSION;
+  in.settings_md = set;
+  in.stream_md = str;
+  in.log_path = DIR "/daemon.log";
+  in.boot_log = DIR "/boot.log";
+  in.uptime_s = (long)(time(NULL) - g_started);
+  char *rep = diag_report(&in);
+  free(set);
+  free(str);
+  cJSON_Delete(sc); /* the scrub list points into it */
+  memset(cid, 0, sizeof cid);
+  return rep;
+}
+
 static void *quit_later(void *arg) {
   (void)arg;
   sleep(1); /* let the reply go out */
@@ -483,6 +623,8 @@ static void *end_later(void *arg) {
 }
 
 static void handle(const http_req_t *q, http_resp_t *r) {
+  if (strcmp(q->path, "/api/status") && strcmp(q->path, "/api/twitch/login")) /* those two are polled */
+    dlog("[http] %s %s from %s\n", q->method, q->path, q->remote);
   if (scenes_handle(q, r)) return; /* scene uploads are raw bytes, not JSON */
   int post = !strcmp(q->method, "POST");
   cJSON *body = post && q->body_len ? cJSON_Parse(q->body) : NULL;
@@ -608,6 +750,16 @@ static void handle(const http_req_t *q, http_resp_t *r) {
       g_set.mic_gain_db = x->valuedouble;
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "transitions"))) g_set.transitions = cJSON_IsTrue(x);
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
+    if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "debug_log"))) {
+      int on = cJSON_IsTrue(x);
+      if (on != g_set.debug_log) {
+        g_set.debug_log = on;
+        g_set.debug_until = on ? (long)time(NULL) + DEBUG_FOR_S : 0;
+        log_set_debug(on);
+        slog("[debug] detailed logging %s\n", on ? "on for 3 days" : "off");
+        if (on) diag_log_console();
+      }
+    }
     streamer_set_auto_brb(g_set.auto_brb);
     streamer_set_transitions(g_set.transitions);
     streamer_set_mic(g_set.mic_on);
@@ -666,6 +818,12 @@ static void handle(const http_req_t *q, http_resp_t *r) {
   } else if (post && !strcmp(q->path, "/api/twitch/logout")) {
     twitch_logout();
     http_reply_json(r, 200, msg_json(1, "logged out"));
+
+  } else if (!strcmp(q->path, "/api/diag/report")) {
+    char *rep = bug_report();
+    if (rep) http_reply(r, 200, "text/markdown; charset=utf-8", rep);
+    else http_reply_json(r, 500, msg_json(0, "could not make the report"));
+    free(rep);
 
   } else if (!strncmp(q->path, "/api/", 5) && uid(me, sizeof me) != 0) {
     http_reply_json(r, 401, msg_json(0, "log in to Twitch first"));
@@ -788,6 +946,7 @@ int main(void) {
    * must become a write error the reconnect logic handles, not SIGPIPE,
    * which would kill the whole daemon. */
   mkdir(DIR, 0755);
+  g_started = time(NULL);
   boot_mark("1 process started");
   signal(SIGPIPE, SIG_IGN);
   boot_mark("2 SIGPIPE ignored");
@@ -805,6 +964,11 @@ int main(void) {
   streamer_set_mic_levels((float)g_set.duck_db, (float)g_set.mic_gain_db);
   streamer_set_duck_timing(g_set.attack_ms, g_set.hold_ms, g_set.release_ms, (float)g_set.voice_min_db);
   streamer_set_noise_removal(g_set.noise_removal);
+  if (g_set.debug_log && g_set.debug_until > (long)time(NULL)) {
+    log_set_debug(1);
+    slog("[debug] detailed logging is on\n");
+  }
+  diag_log_console();
   import_old_key();
   scenes_init(DIR "/scenes");
   slog("[boot] settings loaded\n");

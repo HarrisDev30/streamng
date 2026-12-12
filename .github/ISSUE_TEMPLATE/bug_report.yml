@@ -1,0 +1,37 @@
+name: Bug report
+description: Something doesn't work. Paste the report from the control page.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. To make a report: on the control page open **Setup → Help & bug reports**, turn on **Detailed logging**, make the problem happen again, then tap **Make a bug report** and **Copy**.
+
+        **Read the report before you post it.** It leaves out your stream keys, Twitch name, IP addresses and the console's serial number, but issues here are public, so remove anything else you don't want to share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, and what went wrong. Error messages word for word help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: false
+  - type: input
+    id: jailbreak
+    attributes:
+      label: How do you jailbreak, and what do you load?
+      description: e.g. "Y2JB, then kstuff and etaHEN from the autoloader", or "BD-JB, elfldr, ftpsrv"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Bug report
+      description: Paste the whole report from the control page here (it's Markdown and shows as tables and a log). If the control page won't open, paste the end of /data/twitch-ng/daemon.log instead, after taking out anything personal.
+    validations:
+      required: true

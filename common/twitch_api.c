@@ -128,8 +128,15 @@ int twitch_helix(const char *method, const char *path, const char *json_body, ch
       if (refresh_tokens() != 0) return 401;
       continue;
     }
+    time_t t0 = time(NULL);
     int st = https_request(method, "api.twitch.tv", url, hdr, "application/json", json_body, resp, err, sizeof err);
     memset(hdr, 0, sizeof hdr);
+    if (log_debug_on()) { /* the path without its query: that holds IDs and names */
+      char shortp[96];
+      snprintf(shortp, sizeof shortp, "%.*s", (int)strcspn(path, "?"), path);
+      dlog("[twitch] %s %s -> %d (%ld s)%s%s\n", method, shortp, st, (long)(time(NULL) - t0), st < 0 ? ": " : "",
+           st < 0 ? err : "");
+    }
     if (st == 401 && attempt == 0) {
       free(*resp);
       *resp = NULL;
@@ -274,6 +281,7 @@ int twitch_login_start(char *user_code, size_t ucap, char *uri, size_t urcap, ch
       const char *why = tm ? tm : err;
       snprintf(msg, mcap, "Twitch refused the login request (%d%s%s)", st, why[0] ? ": " : "", why);
     }
+    slog("[twitch] login request failed (%d%s%s)\n", st, tm ? ": " : "", tm ? tm : err);
     cJSON_Delete(j);
     free(resp);
     return -1;

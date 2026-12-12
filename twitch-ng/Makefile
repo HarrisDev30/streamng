@@ -28,7 +28,8 @@ SRCS := main.c $(COMMON)/streamer.c $(COMMON)/stream_avcap.c $(COMMON)/log.c $(C
         $(COMMON)/flv.c $(COMMON)/rtmp.c $(COMMON)/tls.c $(COMMON)/stream_out.c $(COMMON)/aac_enc.c \
         $(COMMON)/vault.c $(COMMON)/https.c $(COMMON)/http_server.c $(COMMON)/twitch_api.c \
         $(COMMON)/game_detect.c $(COMMON)/focus.c $(COMMON)/net_resolve.c $(COMMON)/mic_mix.c $(CJSON)/cJSON.c \
-        scenes.c $(COMMON)/scene_enc.c $(COMMON)/h264_fade.c $(COMMON)/rnnoise_model.c
+        scenes.c $(COMMON)/scene_enc.c $(COMMON)/h264_fade.c $(COMMON)/rnnoise_model.c \
+        $(COMMON)/diag.c $(COMMON)/diag_sys.c
 
 # RNNoise (mic noise removal): upstream code as is, so its own warnings are not errors
 RNN_SRCS := $(addprefix $(RNN)/src/,denoise.c rnn.c pitch.c kiss_fft.c celt_lpc.c nnet.c nnet_default.c \

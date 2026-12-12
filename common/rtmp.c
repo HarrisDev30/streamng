@@ -431,6 +431,7 @@ rtmp_t *rtmp_publish(const char *url, const char *key) {
   memset(&sa, 0, sizeof sa);
   sa.sin_family = AF_INET;
   char via[48], derr[240];
+  long t0 = mono_ms();
   if (net_resolve4(host, &sa.sin_addr, via, sizeof via, derr, sizeof derr) != 0) {
     set_err(r, derr);
     return r;
@@ -449,17 +450,24 @@ rtmp_t *rtmp_publish(const char *url, const char *key) {
   setsockopt(r->fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
   int sndbuf = 512 * 1024;
   setsockopt(r->fd, SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof sndbuf);
+  long t1 = mono_ms();
   if (connect(r->fd, (struct sockaddr *)&sa, sizeof sa) < 0) {
+    dlog("[rtmp] TCP connect failed after %ld ms (errno %d)\n", mono_ms() - t1, errno);
     set_err(r, "TCP connect failed");
     return r;
   }
+  dlog("[rtmp] DNS %ld ms, TCP connect %ld ms\n", t1 - t0, mono_ms() - t1);
+  t1 = mono_ms();
   if (use_tls) {
     char e[160] = "";
     r->tls = tls_connect(r->fd, host, e, sizeof e);
     if (!r->tls) {
+      dlog("[rtmp] TLS failed after %ld ms: %s\n", mono_ms() - t1, e[0] ? e : "?");
       set_err(r, e[0] ? e : "TLS handshake failed");
       return r;
     }
+    dlog("[rtmp] TLS handshake %ld ms\n", mono_ms() - t1);
+    t1 = mono_ms();
   }
   fcntl(r->fd, F_SETFL, fcntl(r->fd, F_GETFL, 0) | O_NONBLOCK);
 
@@ -477,6 +485,7 @@ rtmp_t *rtmp_publish(const char *url, const char *key) {
     return r;
   }
   if (write_all(r, s012 + 1, 1536) < 0) return r;
+  dlog("[rtmp] RTMP handshake %ld ms\n", mono_ms() - t1);
 
   uint8_t cs[4];
   be32(cs, OUT_CHUNK);

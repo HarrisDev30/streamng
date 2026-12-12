@@ -1,6 +1,7 @@
 /* PC stand-ins for the PS5-only parts of twitch-ng, so the real main.c,
  * scenes.c, web server and page run on a PC for testing (tools/host_daemon/run.sh).
  * The streamer is simulated: no capture, nothing is sent anywhere. */
+#include "diag.h"
 #include "game_detect.h"
 #include "https.h"
 #include "scene_enc.h"
@@ -16,15 +17,50 @@
 #include <string.h>
 #include <time.h>
 
-void log_open(const char *path) { (void)path; }
-void log_close(void) {}
+/* The log goes to stdout and, like on the PS5, to daemon.log (bug reports read it). */
+static FILE *g_logf;
+static int g_dbg;
+void log_open(const char *path) {
+  g_logf = fopen(path, "a");
+  if (g_logf) fprintf(g_logf, "\n===== log opened (unix time %ld, times below are UTC) =====\n", (long)time(NULL));
+}
+void log_close(void) {
+  if (g_logf) fclose(g_logf);
+  g_logf = NULL;
+}
 void log_sync(void) { fflush(stdout); }
+void log_set_debug(int on) { g_dbg = on; }
+int log_debug_on(void) { return g_dbg; }
 void slog(const char *fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   vprintf(fmt, ap);
   va_end(ap);
   fflush(stdout);
+  if (g_logf) {
+    long t = (long)(time(NULL) % 86400);
+    fprintf(g_logf, "%02ld:%02ld:%02ld ", t / 3600, t / 60 % 60, t % 60);
+    va_start(ap, fmt);
+    vfprintf(g_logf, fmt, ap);
+    va_end(ap);
+    fflush(g_logf);
+  }
+}
+
+/* Console facts for the bug report: a made-up PS5 Pro on 13.60. */
+void diag_console(diag_console_t *c) {
+  memset(c, 0, sizeof *c);
+  snprintf(c->model, sizeof c->model, "CFI-7016");
+  c->fw_raw = 0x13600000;
+  c->cpu_temp = 58;
+  c->soc_temp = 66;
+  c->cpu_mhz = 3850;
+}
+int diag_processes(char *out, size_t cap) {
+  static const char l[] = "kernel\0SceSysCore.elf\0SceShellUI\0elfldr.elf\0kstuff\0twitch-ng.elf\0";
+  if (cap < sizeof l) return -1;
+  memcpy(out, l, sizeof l);
+  return 6;
 }
 void notify(const char *fmt, ...) {
   va_list ap;
@@ -42,7 +78,7 @@ int game_detect(char *tid, size_t tc, char *name, size_t nc) {
   return 1;
 }
 
-static vault_t g_v = {.stream_key = "test-key-not-real", .client_id = "x"};
+static vault_t g_v = {.stream_key = "test-key-not-real", .client_id = "x", .login = "hosttester", .display_name = "HostTester", .user_id = "11223344"};
 static pthread_mutex_t g_vm = PTHREAD_MUTEX_INITIALIZER;
 void twitch_init(void) {}
 vault_t *twitch_vault_lock(void) { pthread_mutex_lock(&g_vm); return &g_v; }
