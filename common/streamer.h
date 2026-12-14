@@ -19,7 +19,9 @@ typedef struct {
   streamer_dest_t out[STREAMER_MAX_OUT];
   int n_out;
   long bitrate_kbps;
+  int height; /* 1080, or 1440 (2560x1440; falls back to 1080 if the PS5 won't capture it) */
 } streamer_cfg_t;
+#define STREAMER_MAX_KBPS 20000
 
 typedef struct {
   char name[16];
@@ -49,6 +51,8 @@ typedef struct {
   long uptime_s, frames, reconnects, video_dropped, queue_ms, silence_chunks, audio_errors, pauses;
   double fps, kbps, audio_s;
   char last_error[160];
+  int height;       /* the stream's picture height now: 1080 or 1440 */
+  int res_fallback; /* 1440p was asked for, the PS5 would only capture 1080p */
   /* Per destination. The fields above add them up: connected = any is up,
    * tls = every connected one is encrypted, kbps and counts are totals,
    * queue_ms is the largest. */
@@ -74,7 +78,8 @@ enum { STREAMER_SLOT_MANUAL, STREAMER_SLOT_AWAY, STREAMER_SLOT_BLOCKED, STREAMER
 enum { SCENE_AUDIO_SILENT, SCENE_AUDIO_GAME, SCENE_AUDIO_MIC };
 /* in: the scene's fade-in from black (may be NULL), played once each time
  * the scene comes on; ownership passes to the streamer like clip's. */
-void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, int audio, const char *id);
+void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, scene_clip_t *clip_hi, scene_clip_t *in_hi,
+                        int audio, const char *id);
 /* Fades between the game and scenes (default on). Off: hard cuts, as v7.3. */
 void streamer_set_transitions(int on);
 

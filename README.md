@@ -12,8 +12,9 @@ encrypted connection. You control it from your phone's browser.
 
 ## Features
 
-- **1080p at 59.94 fps**, H.264 video at up to 6 Mbps plus AAC stereo audio
-  at 160 kbps, sent over RTMPS (encrypted) or plain RTMP.
+- **1080p or 1440p at 59.94 fps**, H.264 video at up to 8 Mbps (1080p) or
+  20 Mbps (1440p) plus AAC stereo audio at 160 kbps, sent over RTMPS
+  (encrypted) or plain RTMP.
 - **Twitch, YouTube, or both at once**: the PS5 encodes once and sends the
   same stream to each. Each destination has its own connection and reconnects
   on its own, so a problem on one never interrupts the other.
@@ -227,9 +228,20 @@ bandwidth, about 0.1–1.5 Mbps depending on how detailed the picture is.
 
 ### Quality
 
-Choose the video bitrate in the Setup tab: **6 Mbps** (best, default),
-**4.5 Mbps**, or **3 Mbps** for a weak upload. Resolution is always
-1920×1080 at 59.94 fps.
+Choose the resolution and bitrate in the Setup tab (frame rate is always
+59.94 fps):
+
+- **1080p** (default): **6 Mbps** (default), **8 Mbps**, **4.5 Mbps**, or
+  **3 Mbps** for a weak upload.
+- **1440p** (2560×1440): **15 Mbps** (default), **20 Mbps**, or **10 Mbps**.
+  - It needs the PS5's own video output at 1440p or 4K, 60 Hz (Settings →
+    Screen and Video). If the PS5 won't capture 1440p (some games refuse),
+    that stream runs at 1080p and the Stream tab says so.
+  - Scenes follow: the PS5 makes a 1440p version of each scene from its
+    picture, so the picture size never changes mid-stream. Scenes saved before
+    v7.4 kept no picture; open each once and tap **Save**.
+  - YouTube shows 1440p fully. Twitch may show a plain (single-quality)
+    1440p stream at 1080p; check how yours looks.
 
 ### Preview
 

@@ -10,6 +10,8 @@
 
 #include "av_mux.h"
 #include "placeholder.h"
+#include "placeholder1440.h"
+#include "placeholder1440_in.h"
 #include "placeholder_in.h"
 #include "stream_avcap.h"
 #include "stream_log.h"
@@ -93,6 +95,7 @@ static pthread_mutex_t g_scene_mtx = PTHREAD_MUTEX_INITIALIZER;
 static struct {
   scene_clip_t *clip;
   scene_clip_t *in; /* fade-in from black, played once before the loop (may be NULL) */
+  scene_clip_t *clip_hi, *in_hi; /* the same at 2560x1440, for 1440p streams (may be NULL) */
   int audio;
   char id[24];
   unsigned gen;
@@ -115,10 +118,25 @@ static const scene_clip_t g_builtin = {(uint8_t *)placeholder_data, sizeof place
                                        (uint32_t *)placeholder_off, PLACEHOLDER_FRAMES, 0, 0};
 static const scene_clip_t g_builtin_in = {(uint8_t *)placeholder_in_data, sizeof placeholder_in_data,
                                           (uint32_t *)placeholder_in_off, PLACEHOLDER_IN_FRAMES, 0, 0};
+static const scene_clip_t g_builtin_hi = {(uint8_t *)placeholder1440_data, sizeof placeholder1440_data,
+                                          (uint32_t *)placeholder1440_off, PLACEHOLDER1440_FRAMES, 0, 0};
+static const scene_clip_t g_builtin_hi_in = {(uint8_t *)placeholder1440_in_data, sizeof placeholder1440_in_data,
+                                             (uint32_t *)placeholder1440_in_off, PLACEHOLDER1440_IN_FRAMES, 0, 0};
+/* The stream is 2560x1440: every scene frame must be too, so the picture size
+ * never changes mid-stream (Twitch and YouTube don't promise to cope). A scene
+ * without its 1440p version yet shows the 1440p built-in clip instead. */
+static volatile int g_hi;
+static volatile int g_res_fallback; /* asked for 1440p, the PS5 only gave 1080p */
 static char g_scene_on[24];             /* id on screen, under g_scene_mtx */
 
-/* the slot's fade-in clip: its own, or the built-in one's (under g_scene_mtx) */
+/* the slot's looping clip and its fade-in clip, at the stream's size: its
+ * own, or the built-in one's (under g_scene_mtx) */
+static const scene_clip_t *slot_loop(int slot) {
+  if (g_hi) return g_slot[slot].clip_hi ? g_slot[slot].clip_hi : &g_builtin_hi;
+  return g_slot[slot].clip ? g_slot[slot].clip : &g_builtin;
+}
 static const scene_clip_t *slot_in(int slot) {
+  if (g_hi) return g_slot[slot].clip_hi ? g_slot[slot].in_hi : &g_builtin_hi_in;
   if (g_slot[slot].in) return g_slot[slot].in;
   return g_slot[slot].clip ? NULL : &g_builtin_in;
 }
@@ -263,12 +281,12 @@ static void emit_placeholder(long t) {
     g_ph_in = g_transitions && slot_in(slot) != NULL; /* fade in from black first */
   }
   if (g_ph_in && !slot_in(slot)) g_ph_in = 0;
-  const scene_clip_t *c = g_ph_in ? slot_in(slot) : g_slot[slot].clip ? g_slot[slot].clip : &g_builtin;
+  const scene_clip_t *c = g_ph_in ? slot_in(slot) : slot_loop(slot);
   if (g_ph_idx >= c->frames) {
     g_ph_idx = 0;
     if (g_ph_in) { /* fade-in done: on to the loop, which starts on its own keyframe */
       g_ph_in = 0;
-      c = g_slot[slot].clip ? g_slot[slot].clip : &g_builtin;
+      c = slot_loop(slot);
     }
   }
   g_pause_audio = g_slot[slot].audio;
@@ -286,11 +304,33 @@ static void emit_placeholder(long t) {
 /* Close and reopen capture (game closed / fatal read error). Takes the lock
  * the audio thread holds while reading; gives up after 500 ms so the
  * placeholder never stalls. */
+/* Open capture at the stream's size. At 1440p the PS5 refuses when its own
+ * output is below 1440p (or at 120 Hz), and some games refuse; if 1080p opens
+ * then, the whole stream stays 1080p from here (scenes too). Call with
+ * g_cap_mtx held. */
+static stream_avcap_t *open_capture(void) {
+  stream_avcap_t *c = stream_avcap_open(&g_cfg);
+  if (!c && g_cfg.height > 1080) {
+    stream_avcap_cfg_t lo = g_cfg;
+    lo.width = 1920;
+    lo.height = 1080;
+    c = stream_avcap_open(&lo);
+    if (c) {
+      g_cfg = lo;
+      g_hi = 0;
+      g_res_fallback = 1;
+      slog("[video] the PS5 wouldn't capture 1440p (its video output must be 1440p or 4K at 60 Hz, and some games "
+           "refuse): streaming 1080p\n");
+    }
+  }
+  return c;
+}
+
 static int reopen_capture(void) {
   for (int i = 0; i < 50; i++) {
     if (pthread_mutex_trylock(&g_cap_mtx) == 0) {
       if (g_cap) stream_avcap_close(g_cap);
-      g_cap = stream_avcap_open(&g_cfg);
+      g_cap = open_capture();
       int ok = g_cap != NULL;
       pthread_mutex_unlock(&g_cap_mtx);
       g_cap_reopens++;
@@ -814,7 +854,10 @@ static void *controller(void *arg) {
   (void)arg;
   pthread_t vt, at;
   g_kbps = g_scfg.bitrate_kbps;
-  g_cfg = (stream_avcap_cfg_t){1920, 1080, 60, (uint32_t)g_kbps * 1000u, 0};
+  int hi = g_scfg.height == 1440;
+  g_cfg = (stream_avcap_cfg_t){hi ? 2560u : 1920u, hi ? 1440u : 1080u, 60, (uint32_t)g_kbps * 1000u, 0};
+  g_hi = hi;
+  g_res_fallback = 0;
   char dests[80] = "";
   for (int i = 0; i < g_scfg.n_out; i++)
     snprintf(dests + strlen(dests), sizeof dests - strlen(dests), "%s%s", i ? " + " : "", g_scfg.out[i].name);
@@ -867,7 +910,7 @@ static void *controller(void *arg) {
   /* open the right audio feed from the start (the mic mix when the mic is on) */
   stream_avcap_set_audio_profile(g_mic_on ? 0u : 5u);
   pthread_mutex_lock(&g_cap_mtx);
-  g_cap = stream_avcap_open(&g_cfg);
+  g_cap = open_capture();
   pthread_mutex_unlock(&g_cap_mtx);
   if (!g_cap) slog("[video] capture not available yet (no game running?)\n");
 
@@ -911,7 +954,8 @@ int streamer_start(const streamer_cfg_t *cfg) {
   reset_counters();
   if (cfg->n_out < 1 || cfg->n_out > STREAMER_MAX_OUT) return -2;
   g_scfg = *cfg;
-  if (g_scfg.bitrate_kbps < 1000 || g_scfg.bitrate_kbps > 8000) g_scfg.bitrate_kbps = 6000;
+  if (g_scfg.bitrate_kbps < 1000 || g_scfg.bitrate_kbps > STREAMER_MAX_KBPS) g_scfg.bitrate_kbps = 6000;
+  if (g_scfg.height != 1440) g_scfg.height = 1080;
   g_running = 1;
   if (thread_start(&g_ctl, controller, NULL, STACK_WORK) != 0) {
     g_running = 0;
@@ -939,6 +983,8 @@ void streamer_status(streamer_status_t *s) {
   for (int i = 0; i < n; i++) stream_out_stats(g_out[i], &st[i]);
   pthread_mutex_unlock(&g_out_mtx);
   if (!g_running || !n) return;
+  s->height = g_hi ? 1440 : 1080;
+  s->res_fallback = g_res_fallback;
   long t = now_ms() - g_t0;
   s->uptime_s = t > 0 ? t / 1000 : 0;
   s->paused = g_paused;
@@ -1017,25 +1063,34 @@ void streamer_set_noise_removal(int on) { g_noise_removal = on ? 1 : 0; }
 
 void streamer_set_transitions(int on) { g_transitions = on ? 1 : 0; }
 
-void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, int audio, const char *id) {
+static void clip_drop(scene_clip_t *c) {
+  if (c) scene_clip_free(c);
+  free(c);
+}
+
+void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, scene_clip_t *clip_hi, scene_clip_t *in_hi,
+                        int audio, const char *id) {
   if (slot < 0 || slot >= STREAMER_SLOTS) {
-    if (clip) scene_clip_free(clip);
-    free(clip);
-    if (in) scene_clip_free(in);
-    free(in);
+    clip_drop(clip);
+    clip_drop(in);
+    clip_drop(clip_hi);
+    clip_drop(in_hi);
     return;
   }
   if (audio < SCENE_AUDIO_SILENT || audio > SCENE_AUDIO_MIC) audio = SCENE_AUDIO_SILENT;
   pthread_mutex_lock(&g_scene_mtx);
   scene_clip_t *old = g_slot[slot].clip, *old_in = g_slot[slot].in;
+  scene_clip_t *old_hi = g_slot[slot].clip_hi, *old_in_hi = g_slot[slot].in_hi;
   g_slot[slot].clip = clip;
   g_slot[slot].in = in;
+  g_slot[slot].clip_hi = clip_hi;
+  g_slot[slot].in_hi = in_hi;
   g_slot[slot].audio = audio;
   snprintf(g_slot[slot].id, sizeof g_slot[slot].id, "%s", id ? id : "");
   g_slot[slot].gen++;
   pthread_mutex_unlock(&g_scene_mtx);
-  if (old) scene_clip_free(old);
-  free(old);
-  if (old_in) scene_clip_free(old_in);
-  free(old_in);
+  clip_drop(old);
+  clip_drop(old_in);
+  clip_drop(old_hi);
+  clip_drop(old_in_hi);
 }

@@ -5,8 +5,8 @@
 #include <stdint.h>
 
 typedef struct stream_avcap_cfg {
-    uint32_t width;      /* 1280 or 1920 */
-    uint32_t height;     /* 720 or 1080 */
+    uint32_t width;      /* 1280, 1920 or 2560 */
+    uint32_t height;     /* 720, 1080 or 1440 */
     uint32_t fps;        /* 30 or 60 */
     uint32_t bitrate;    /* bps, e.g. 5000000 */
     uint32_t audio_bps;  /* unused here (was the Opus bitrate) */

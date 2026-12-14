@@ -45,4 +45,8 @@ void scene_clip_free(scene_clip_t *c);
 int scene_clip_save(const scene_clip_t *c, const char *path);
 int scene_clip_load(scene_clip_t *c, const char *path, size_t max_size);
 
+/* Bilinear resize of an I420 picture (sw x sh -> dw x dh, all even), e.g. a
+ * scene's 1920x1080 picture to 2560x1440 for a 1440p stream. */
+void scene_yuv_upscale(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw, int dh);
+
 #endif

@@ -4,6 +4,7 @@
 #include "scene_enc.h"
 #include "stream_log.h"
 #include "streamer.h"
+#include "thread.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -16,6 +17,8 @@
 #define W 1920
 #define H 1080
 #define YUV_BYTES ((size_t)W * H * 3 / 2)
+#define HW 2560 /* 1440p streams: every scene is upscaled from its 1920x1080 picture */
+#define HH 1440
 #define BG_MAX (4u << 20)
 #define THUMB_MAX (64u << 10)
 #define META_MAX (64u << 10)
@@ -24,6 +27,8 @@
 
 static char g_dir[200];
 static pthread_mutex_t g_mtx = PTHREAD_MUTEX_INITIALIZER;
+static volatile int g_hires;     /* the stream is set to 1440p: scenes need their 1440p versions */
+static volatile int g_hires_job; /* making missing 1440p versions in the background */
 
 /* rules (under g_mtx) */
 typedef struct {
@@ -124,11 +129,21 @@ static int audio_code(const char *a) {
 
 /* Put scene `id` ("brb" or sN) into a streamer slot. Falls back to the
  * built-in clip if the scene is missing. Call with g_mtx held. */
+/* A clip file, or NULL if it's missing or broken. */
+static scene_clip_t *load_opt(const char *p) {
+  scene_clip_t *c = malloc(sizeof *c);
+  if (c && scene_clip_load(c, p, CLIP_MAX) == 0) return c;
+  free(c);
+  return NULL;
+}
+
 static void apply_slot(int slot, const char *id) {
   if (valid_id(id)) {
-    char p[260], pin[260];
+    char p[260], pin[260], phi[260], phin[260];
     path_of(p, sizeof p, id, ".scn");
     path_of(pin, sizeof pin, id, ".in.scn");
+    path_of(phi, sizeof phi, id, ".1440.scn");
+    path_of(phin, sizeof phin, id, ".1440.in.scn");
     scene_clip_t *c = malloc(sizeof *c), *in = malloc(sizeof *in);
     cJSON *m = load_meta(id);
     if (c && in && m && scene_clip_load(c, p, CLIP_MAX) == 0) {
@@ -136,8 +151,9 @@ static void apply_slot(int slot, const char *id) {
         free(in);
         in = NULL;
       }
+      scene_clip_t *hi = load_opt(phi), *hin = hi ? load_opt(phin) : NULL; /* 1440p, when made */
       cJSON *a = cJSON_GetObjectItem(m, "audio");
-      streamer_set_scene(slot, c, in, audio_code(cJSON_IsString(a) ? a->valuestring : NULL), id);
+      streamer_set_scene(slot, c, in, hi, hin, audio_code(cJSON_IsString(a) ? a->valuestring : NULL), id);
       cJSON_Delete(m);
       return;
     }
@@ -146,7 +162,7 @@ static void apply_slot(int slot, const char *id) {
     cJSON_Delete(m);
     slog("[scenes] %s can't be loaded; using the built-in clip\n", id);
   }
-  streamer_set_scene(slot, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
+  streamer_set_scene(slot, NULL, NULL, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
 }
 
 static void apply_rules_locked(void) {
@@ -216,6 +232,92 @@ static int show_locked(const char *id) {
   return 0;
 }
 
+/* ---------------- 1440p versions ---------------- */
+
+static int write_clip(scene_clip_t *c, const char *p) {
+  char tmp[270];
+  snprintf(tmp, sizeof tmp, "%s.tmp", p);
+  if (scene_clip_save(c, tmp) == 0 && rename(tmp, p) == 0) return 0;
+  unlink(tmp);
+  return -1;
+}
+
+/* The scene's 2560x1440 clip and fade-in, upscaled from its kept 1920x1080
+ * picture. 0 = made or already there; -1 = no picture kept (saved before
+ * v7.4: open it on the page and save it again) or encoding failed. Takes 1-3 s
+ * on the PS5. Call with g_mtx held. */
+static int make_hi(const char *id) {
+  char psrc[260], phi[260], phin[260];
+  path_of(psrc, sizeof psrc, id, ".yuv");
+  path_of(phi, sizeof phi, id, ".1440.scn");
+  path_of(phin, sizeof phin, id, ".1440.in.scn");
+  if (exists(phi)) return 0;
+  if (file_size(psrc) != (long)YUV_BYTES) return -1;
+  size_t n = 0;
+  char *yuv = slurp(psrc, YUV_BYTES, &n);
+  uint8_t *big = malloc((size_t)HW * HH * 3 / 2);
+  if (!yuv || n != YUV_BYTES || !big) {
+    free(yuv);
+    free(big);
+    return -1;
+  }
+  struct timespec t0, t1;
+  clock_gettime(CLOCK_MONOTONIC, &t0);
+  scene_yuv_upscale((const uint8_t *)yuv, W, H, big, HW, HH);
+  free(yuv);
+  scene_clip_t c, fi;
+  char err[128] = "";
+  int rc = scene_enc_clip(big, HW, HH, 24, &c, err, sizeof err);
+  size_t clip_size = 0, in_size = 0;
+  if (rc == 0) {
+    clip_size = c.size;
+    int qp = c.qp;
+    rc = write_clip(&c, phi);
+    scene_clip_free(&c);
+    if (rc == 0 && scene_enc_fade_in(big, HW, HH, qp, &fi, err, sizeof err) == 0) {
+      in_size = fi.size;
+      write_clip(&fi, phin);
+      scene_clip_free(&fi);
+    }
+  }
+  free(big);
+  clock_gettime(CLOCK_MONOTONIC, &t1);
+  long ms = (t1.tv_sec - t0.tv_sec) * 1000L + (t1.tv_nsec - t0.tv_nsec) / 1000000L;
+  if (rc == 0) slog("[scenes] %s 1440p made in %ld ms (clip %zu bytes, fade-in %zu bytes)\n", id, ms, clip_size, in_size);
+  else slog("[scenes] %s: 1440p version failed: %s\n", id, err[0] ? err : "couldn't save it");
+  return rc;
+}
+
+/* Background: make every missing 1440p version, one scene at a time, and hand
+ * each to the streamer slots that show it. */
+static void *hires_job(void *arg) {
+  (void)arg;
+  for (int i = 1; i <= SCENES_MAX && g_hires; i++) {
+    char id[4];
+    snprintf(id, sizeof id, "s%d", i);
+    pthread_mutex_lock(&g_mtx);
+    char p[260];
+    path_of(p, sizeof p, id, ".json");
+    if (exists(p) && make_hi(id) == 0) {
+      if (!strcmp(g_rules.away, id)) apply_slot(STREAMER_SLOT_AWAY, id);
+      if (!strcmp(g_rules.blocked, id)) apply_slot(STREAMER_SLOT_BLOCKED, id);
+      if (!strcmp(g_showing, id)) apply_slot(STREAMER_SLOT_MANUAL, id);
+    }
+    pthread_mutex_unlock(&g_mtx);
+  }
+  g_hires_job = 0;
+  return NULL;
+}
+
+void scenes_set_hires(int on) {
+  g_hires = on ? 1 : 0;
+  if (!g_hires || g_hires_job) return;
+  g_hires_job = 1;
+  pthread_t t;
+  if (thread_start(&t, hires_job, NULL, STACK_AUDIO) == 0) pthread_detach(t);
+  else g_hires_job = 0;
+}
+
 /* ---------------- public ---------------- */
 
 void scenes_init(const char *dir) {
@@ -230,7 +332,7 @@ void scenes_init(const char *dir) {
   cJSON_Delete(j);
   free(s);
   apply_rules_locked();
-  streamer_set_scene(STREAMER_SLOT_MANUAL, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
+  streamer_set_scene(STREAMER_SLOT_MANUAL, NULL, NULL, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
   pthread_mutex_unlock(&g_mtx);
 }
 
@@ -261,6 +363,12 @@ void scenes_status(cJSON *root) {
     cJSON_AddNumberToObject(o, "updated", cJSON_IsNumber(x) ? x->valuedouble : 0);
     x = cJSON_GetObjectItem(m, "key_kb");
     cJSON_AddNumberToObject(o, "key_kb", cJSON_IsNumber(x) ? x->valuedouble : 0);
+    { /* 1440p: "ready", "making" (from its kept picture) or "resave" (saved before v7.4: no picture kept) */
+      char phi[260], psrc[260];
+      path_of(phi, sizeof phi, id, ".1440.scn");
+      path_of(psrc, sizeof psrc, id, ".yuv");
+      cJSON_AddStringToObject(o, "hires", exists(phi) ? "ready" : file_size(psrc) == (long)YUV_BYTES ? "making" : "resave");
+    }
     cJSON_AddItemToArray(list, o);
     cJSON_Delete(m);
   }
@@ -272,6 +380,8 @@ void scenes_status(cJSON *root) {
   cJSON_AddStringToObject(r, "end", g_rules.end);
   cJSON_AddNumberToObject(r, "end_s", g_rules.end_s);
   cJSON_AddStringToObject(sc, "showing", g_showing);
+  cJSON_AddBoolToObject(sc, "hires", g_hires);
+  cJSON_AddBoolToObject(sc, "hires_job", g_hires_job);
   cJSON_AddNumberToObject(sc, "start_left_s",
                           g_start_until ? (double)(g_start_until > time(NULL) ? g_start_until - time(NULL) : 0) : -1);
   pthread_mutex_unlock(&g_mtx);
@@ -429,6 +539,10 @@ static void save(cJSON *b, http_resp_t *r) {
       char pin[260];
       path_of(pin, sizeof pin, id, ".in.scn");
       unlink(pin); /* the old fade-in shows the old picture */
+      path_of(pin, sizeof pin, id, ".1440.scn");
+      unlink(pin); /* so do the old 1440p versions */
+      path_of(pin, sizeof pin, id, ".1440.in.scn");
+      unlink(pin);
     } else {
       unlink(pyuv);
     }
@@ -483,6 +597,8 @@ static void save(cJSON *b, http_resp_t *r) {
     }
   }
 
+  if (g_hires) make_hi(id); /* the stream is 1440p: its 1440p versions too */
+
   if (exists(pthumbp)) {
     if (is_jpeg(pthumbp)) rename(pthumbp, pthumb);
     else unlink(pthumbp);
@@ -528,7 +644,8 @@ static void save(cJSON *b, http_resp_t *r) {
 }
 
 static void del(const char *id, http_resp_t *r) {
-  static const char *ext[] = {".json", ".scn", ".in.scn", ".yuv", ".jpg", ".bg.jpg", ".yuv.part", ".thumb.part", ".bg.part"};
+  static const char *ext[] = {".json", ".scn", ".in.scn", ".1440.scn", ".1440.in.scn", ".yuv", ".jpg", ".bg.jpg",
+                              ".yuv.part", ".thumb.part", ".bg.part"};
   char p[260];
   for (size_t i = 0; i < sizeof ext / sizeof *ext; i++) {
     path_of(p, sizeof p, id, ext[i]);

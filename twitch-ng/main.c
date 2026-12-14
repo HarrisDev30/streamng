@@ -43,9 +43,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.6.3-faac-nopreview"
+#define VERSION "7.7-faac-nopreview"
 #else
-#define VERSION "7.6.3-faac"
+#define VERSION "7.7-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
@@ -72,8 +72,9 @@ static struct {
   int noise_removal;   /* RNNoise on the separated mic */
   int debug_log;       /* detailed logging, for bug reports */
   long debug_until;    /* ...until this unix time */
+  int height;          /* 1080, or 1440 (2560x1440; scenes follow) */
 } g_set = {"rtmps://ingest.global-contribute.live-video.net/app", 6000, 1, 0, 1, 1, 0, YT_INGEST_RTMPS, "", 0, -12, 8,
-           20, 300, 500, -60, 1, 0, 0, 0};
+           20, 300, 500, -60, 1, 0, 0, 0, 1080};
 static time_t g_started; /* when the daemon started */
 
 /* Read one bounded number from a settings object (settings.json or a request). */
@@ -118,6 +119,7 @@ static void settings_save_locked(void) {
   cJSON_AddBoolToObject(j, "noise_removal", g_set.noise_removal);
   cJSON_AddBoolToObject(j, "debug_log", g_set.debug_log);
   cJSON_AddNumberToObject(j, "debug_until", (double)g_set.debug_until);
+  cJSON_AddNumberToObject(j, "height", g_set.height);
   char *s = cJSON_Print(j);
   FILE *f = fopen(SETTINGS ".tmp", "w");
   if (f && s) {
@@ -142,7 +144,9 @@ static void settings_load(void) {
   if (!j) return;
   cJSON *x;
   if (cJSON_IsString(x = cJSON_GetObjectItem(j, "ingest"))) snprintf(g_set.ingest, sizeof g_set.ingest, "%s", x->valuestring);
-  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "bitrate_kbps"))) g_set.bitrate_kbps = (long)x->valuedouble;
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "bitrate_kbps")) && x->valuedouble >= 1000 &&
+      x->valuedouble <= STREAMER_MAX_KBPS)
+    g_set.bitrate_kbps = (long)x->valuedouble;
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "auto_category"))) g_set.auto_category = cJSON_IsTrue(x);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "test_mode"))) g_set.test_mode = cJSON_IsTrue(x);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "auto_brb"))) g_set.auto_brb = cJSON_IsTrue(x);
@@ -161,6 +165,8 @@ static void settings_load(void) {
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "debug_log"))) g_set.debug_log = cJSON_IsTrue(x);
   if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "debug_until"))) g_set.debug_until = (long)x->valuedouble;
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "height")) && (x->valuedouble == 1080 || x->valuedouble == 1440))
+    g_set.height = (int)x->valuedouble;
   cJSON_Delete(j);
 }
 
@@ -354,6 +360,8 @@ static char *json_status(void) {
   cJSON_AddNumberToObject(st, "mic_threshold_db", s.mic_threshold_db);
   cJSON_AddNumberToObject(st, "noise_removal", s.noise_removal);
   cJSON_AddNumberToObject(st, "ns_load", s.ns_load);
+  cJSON_AddNumberToObject(st, "height", s.height);
+  cJSON_AddBoolToObject(st, "res_fallback", s.res_fallback);
   cJSON_AddNumberToObject(st, "brb_reason", s.brb_reason);
   cJSON_AddStringToObject(st, "scene", s.scene);
   cJSON_AddNumberToObject(st, "ending_s", g_ending_until ? (double)(g_ending_until > time(NULL) ? g_ending_until - time(NULL) : 0) : -1);
@@ -420,6 +428,7 @@ static char *json_status(void) {
   cJSON_AddBoolToObject(se, "transitions", g_set.transitions);
   cJSON_AddBoolToObject(se, "noise_removal", g_set.noise_removal);
   cJSON_AddBoolToObject(se, "debug_log", g_set.debug_log);
+  cJSON_AddNumberToObject(se, "height", g_set.height);
   long left = g_set.debug_log ? g_set.debug_until - (long)time(NULL) : 0;
   cJSON_AddNumberToObject(se, "debug_left_s", (double)(left > 0 ? left : 0));
   pthread_mutex_unlock(&g_smtx);
@@ -543,7 +552,7 @@ static char *bug_report(void) {
   ROW(set, "| YouTube server | %s |\n", line);
   diag_scrub(&in.scrub, g_set.stream_dns, line, sizeof line);
   ROW(set, "| DNS server for streaming | %s |\n", g_set.stream_dns[0] ? line : "not set");
-  ROW(set, "| Bitrate | %ld kbps |\n", g_set.bitrate_kbps);
+  ROW(set, "| Resolution / bitrate | %dp / %ld kbps |\n", g_set.height, g_set.bitrate_kbps);
   ROW(set, "| Auto category / auto BRB / fades | %s / %s / %s |\n", yn(g_set.auto_category), yn(g_set.auto_brb),
       yn(g_set.transitions));
   ROW(set, "| Mic | %s; gain %.0f dB, game while talking %.0f dB, noise removal %s |\n", g_set.mic_on ? "on" : "off",
@@ -563,8 +572,8 @@ static char *bug_report(void) {
   } else {
     ROW(str, "| State | %s for %ld s%s |\n", s.connected ? "live" : "connecting", (long)s.uptime_s,
         s.paused ? ", showing a scene" : "");
-    ROW(str, "| Video | %.1f fps, %.0f kbps, %ld dropped, %ld pauses |\n", s.fps, s.kbps, (long)s.video_dropped,
-        (long)s.pauses);
+    ROW(str, "| Video | %dp%s, %.1f fps, %.0f kbps, %ld dropped, %ld pauses |\n", s.height,
+        s.res_fallback ? " (1440p refused by the PS5)" : "", s.fps, s.kbps, (long)s.video_dropped, (long)s.pauses);
     for (int i = 0; i < s.n_out; i++) {
       diag_scrub(&in.scrub, s.out[i].last_error, line, sizeof line);
       ROW(str, "| %s | %s%s, %.0f kbps, queue %ld ms, %ld reconnects%s%s |\n", s.out[i].name,
@@ -641,6 +650,7 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     memset(&c, 0, sizeof c);
     pthread_mutex_lock(&g_smtx);
     c.bitrate_kbps = g_set.bitrate_kbps;
+    c.height = g_set.height;
     int test = g_set.test_mode, tw = g_set.twitch_on, yt = g_set.youtube_on;
     char tw_url[256], yt_url[256];
     snprintf(tw_url, sizeof tw_url, "%s", g_set.ingest);
@@ -723,8 +733,13 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     if (!body) { http_reply_json(r, 400, msg_json(0, "bad request")); goto out; }
     cJSON *x;
     pthread_mutex_lock(&g_smtx);
-    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "bitrate_kbps")) && x->valuedouble >= 1000 && x->valuedouble <= 8000)
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "bitrate_kbps")) && x->valuedouble >= 1000 &&
+        x->valuedouble <= STREAMER_MAX_KBPS)
       g_set.bitrate_kbps = (long)x->valuedouble;
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "height")) && (x->valuedouble == 1080 || x->valuedouble == 1440)) {
+      g_set.height = (int)x->valuedouble;
+      scenes_set_hires(g_set.height == 1440);
+    }
     if (cJSON_IsString(x = cJSON_GetObjectItem(body, "ingest")) &&
         (!strncmp(x->valuestring, "rtmp://", 7) || !strncmp(x->valuestring, "rtmps://", 8)))
       snprintf(g_set.ingest, sizeof g_set.ingest, "%s", x->valuestring);
@@ -981,6 +996,7 @@ int main(void) {
   }
   import_old_key();
   scenes_init(DIR "/scenes");
+  scenes_set_hires(g_set.height == 1440);
   slog("[boot] settings loaded\n");
   log_sync();
   boot_mark("4 settings loaded");

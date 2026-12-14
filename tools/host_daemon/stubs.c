@@ -106,9 +106,11 @@ static time_t g_t0;
 static pthread_mutex_t g_sm = PTHREAD_MUTEX_INITIALIZER;
 static struct { scene_clip_t *clip; int audio; char id[24]; } g_slot[STREAMER_SLOTS];
 
+static int g_height;
 int streamer_start(const streamer_cfg_t *c) {
   if (g_running) return -1;
-  printf("[sim] stream start: %d destination(s)\n", c->n_out);
+  g_height = c->height;
+  printf("[sim] stream start: %d destination(s), %dp at %ld kbps\n", c->n_out, c->height, c->bitrate_kbps);
   g_running = 1;
   g_t0 = time(NULL);
   return 0;
@@ -121,6 +123,7 @@ void streamer_status(streamer_status_t *s) {
   memset(s, 0, sizeof *s);
   s->running = g_running;
   if (!g_running) return;
+  s->height = g_height == 1440 ? 1440 : 1080;
   s->connected = s->tls = 1;
   s->uptime_s = time(NULL) - g_t0;
   s->fps = 59.9;
@@ -144,8 +147,14 @@ void streamer_set_brb(int on) {
 }
 void streamer_set_auto_brb(int on) { g_auto = on; }
 void streamer_set_transitions(int on) { printf("[sim] transitions %s\n", on ? "on" : "off"); }
-void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, int audio, const char *id) {
+void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, scene_clip_t *clip_hi, scene_clip_t *in_hi,
+                        int audio, const char *id) {
   if (in) printf("[sim] slot %d fade-in: %d frames\n", slot, in->frames);
+  if (clip_hi) printf("[sim] slot %d 1440p: %d frames, fade-in %d frames\n", slot, clip_hi->frames, in_hi ? in_hi->frames : 0);
+  if (clip_hi) scene_clip_free(clip_hi);
+  free(clip_hi);
+  if (in_hi) scene_clip_free(in_hi);
+  free(in_hi);
   if (in) scene_clip_free(in);
   free(in);
   static const char *sn[] = {"manual", "away", "blocked"};

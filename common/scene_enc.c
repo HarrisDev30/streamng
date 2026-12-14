@@ -44,19 +44,20 @@ static int put(grow_t *g, const void *p, size_t n) {
   return 0;
 }
 
-/* minih264 writes level 4.0 for 1080p; 1080p at 60 fps is level 4.2. It
+/* minih264 writes level 4.0 for 1080p; 1080p at 60 fps is level 4.2 (and
+ * 1440p at 60 fps is 5.1, passed in as min_level). It
  * also says Constrained Baseline; the clip only uses tools Main allows, and
  * saying Main lets fade frames (weighted prediction, h264_fade.h) follow it.
  * Bytes 1-3 of the SPS NAL (after the start code): profile, constraint
  * flags, level. */
-static void fix_sps(uint8_t *p, size_t n) {
+static void fix_sps(uint8_t *p, size_t n, int min_level) {
   for (size_t i = 0; i + 8 < n; i++) {
     if (p[i] == 0 && p[i + 1] == 0 && p[i + 2] == 1 && (p[i + 3] & 0x1f) == 7) {
       if (p[i + 4] == 66) {
         p[i + 4] = 77;   /* profile_idc: Main */
         p[i + 5] = 0x40; /* constraint_set1_flag: conforms to Main */
       }
-      if (p[i + 6] < 42) p[i + 6] = 42;
+      if (p[i + 6] < min_level) p[i + 6] = (uint8_t)min_level;
       return;
     }
   }
@@ -145,7 +146,7 @@ static int encode_at(const uint8_t *i420, int w, int h, int qp, int frames, int 
     seterr(err, errlen, "encoder produced a garbled stream", g.len >= sizeof AUD + 5 ? g.buf[sizeof AUD + 4] : -1);
     goto fail;
   }
-  fix_sps(g.buf, off[1]);
+  fix_sps(g.buf, off[1], (long)w * h > 1920L * 1088 ? 51 : 42);
 
   free(enc);
   free(scratch);
@@ -262,10 +263,32 @@ int scene_clip_load(scene_clip_t *c, const char *path, size_t max_size) {
   c->frames = (int)frames;
   c->size = size;
   c->key_bytes = (int)c->off[1];
-  fix_sps(c->data, c->off[1]); /* clips saved by v7.0-v7.3 still say Baseline */
+  fix_sps(c->data, c->off[1], 42); /* clips saved by v7.0-v7.3 still say Baseline */
   return 0;
 bad:
   fclose(f);
   scene_clip_free(c);
   return -1;
+}
+
+void scene_yuv_upscale(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw, int dh) {
+  for (int plane = 0; plane < 3; plane++) {
+    int pw = plane ? sw / 2 : sw, ph = plane ? sh / 2 : sh, qw = plane ? dw / 2 : dw, qh = plane ? dh / 2 : dh;
+    const uint8_t *s = src + (plane == 0 ? 0 : plane == 1 ? (size_t)sw * sh : (size_t)sw * sh * 5 / 4);
+    uint8_t *d = dst + (plane == 0 ? 0 : plane == 1 ? (size_t)dw * dh : (size_t)dw * dh * 5 / 4);
+    for (int y = 0; y < qh; y++) {
+      /* sample centres line up: src = (dst + 0.5) * scale - 0.5, in 1/256ths */
+      int fy = (int)(((2L * y + 1) * ph * 256) / (2L * qh)) - 128;
+      if (fy < 0) fy = 0;
+      int y0 = fy >> 8, ay = fy & 255, y1 = y0 + 1 < ph ? y0 + 1 : y0;
+      const uint8_t *r0 = s + (size_t)y0 * pw, *r1 = s + (size_t)y1 * pw;
+      for (int x = 0; x < qw; x++) {
+        int fx = (int)(((2L * x + 1) * pw * 256) / (2L * qw)) - 128;
+        if (fx < 0) fx = 0;
+        int x0 = fx >> 8, ax = fx & 255, x1 = x0 + 1 < pw ? x0 + 1 : x0;
+        int top = r0[x0] * (256 - ax) + r0[x1] * ax, bot = r1[x0] * (256 - ax) + r1[x1] * ax;
+        d[(size_t)y * qw + x] = (uint8_t)((top * (256 - ay) + bot * ay + 32768) >> 16);
+      }
+    }
+  }
 }

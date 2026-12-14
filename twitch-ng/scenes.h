@@ -38,5 +38,8 @@ void scenes_stream_stopped(void);
 void scenes_tick(void);
 /* The "Be right back" button of older pages: on = built-in clip, off = game. */
 void scenes_show_brb(int on);
+/* The stream is set to 1440p: make each scene's 2560x1440 versions (in the
+ * background now, and on every save), so scenes match the stream's size. */
+void scenes_set_hires(int on);
 
 #endif
