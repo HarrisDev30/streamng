@@ -30,11 +30,12 @@ void diag_model_text(const char *raw, char *out, size_t cap) {
   }
   int series = (p[4] - '0') * 10 + (p[5] - '0');
   char letter = isdigit((unsigned char)p[6]) && isdigit((unsigned char)p[7]) ? p[8] : 0;
+  int pro = series >= 70 && series <= 79; /* CFI-70xx, and the CFI-71xx revision */
   const char *type = series >= 10 && series <= 12 ? "PS5 (original)"
-                     : series == 20             ? "PS5 Slim"
-                     : series == 70             ? "PS5 Pro"
-                                                : "PS5 (unknown series)";
-  const char *drive = series == 70 ? "" : letter == 'A' ? ", disc" : letter == 'B' ? ", digital" : "";
+                     : series >= 20 && series <= 29 ? "PS5 Slim"
+                     : pro                          ? "PS5 Pro"
+                                                    : "PS5 (unknown series)";
+  const char *drive = pro ? "" : letter == 'A' ? ", disc" : letter == 'B' ? ", digital" : "";
   /* The last two digits are the region: left out. */
   if (letter >= 'A' && letter <= 'Z')
     snprintf(out, cap, "%s%s (CFI-%c%cxx%c)", type, drive, p[4], p[5], letter);
@@ -210,7 +211,15 @@ static int looks_like_host(const char *s, size_t len) {
     if (!isalpha((unsigned char)dot[1 + i])) return 0;
   for (int i = 0; ext[i]; i++)
     if (tl == strlen(ext[i]) && ci_match(dot + 1, ext[i], tl)) return 0;
-  return 1;
+  int upper = 0;
+  for (size_t i = 0; i < len; i++) upper |= isupper((unsigned char)s[i]) != 0;
+  if (!upper) return 1;
+  /* Mixed case (NetStream.Publish.Start) is a host only with a common ending. */
+  static const char *tld[] = {"com", "net", "org", "tv", "io", "me", "gg", "co", "us", "uk", "de", "ca",
+                              "info", "dev", "app", "xyz", "live", "online", "site", NULL};
+  for (int i = 0; tld[i]; i++)
+    if (tl == strlen(tld[i]) && ci_match(dot + 1, tld[i], tl)) return 1;
+  return 0;
 }
 
 static void scrub_token(const char *s, size_t len, sbuf_t *o) {
@@ -242,7 +251,7 @@ static void scrub_token(const char *s, size_t len, sbuf_t *o) {
     if (isalpha((unsigned char)c)) letters++;
     if (isdigit((unsigned char)c)) digitsn++;
   }
-  if (at && at > s && memchr(at, '.', len - (size_t)(at - s))) {
+  if (at && at > s && looks_like_host(at + 1, len - (size_t)(at + 1 - s))) {
     puts_(o, "<email>");
   } else if (parse_ipv4(s, base, ip)) {
     puts_(o, ip_tag(ip, keep, sizeof keep));
@@ -340,9 +349,13 @@ static int proc_has(const char *procs, int n, const char *what) {
 
 static int is_system_proc(const char *name) {
   static const char *pre[] = {"Sce", "sce", "eboot", "kernel", "idle", "init", "audit", "mini-syscore",
-                              "twitch-ng", "Shell", "Gnm", "Agc", "orbis", "prospero", NULL};
+                              "twitch-ng", "Shell", "Gnm", "Agc", "orbis", "prospero", "webrtc_daemon", NULL};
+  static const char *exact[] = {"usb", "pagedaemon", "localpagedaemon", "rand_harvestq", "cam", "geom", "intr",
+                                "swapper", "vmdaemon", "bufdaemon", "syncer", "vnlru", "acpi", "crypto", NULL};
   for (int i = 0; pre[i]; i++)
     if (!strncmp(name, pre[i], strlen(pre[i]))) return 1;
+  for (int i = 0; exact[i]; i++)
+    if (!strcmp(name, exact[i])) return 1;
   return 0;
 }
 
@@ -529,7 +542,9 @@ char *diag_report(const diag_report_in_t *in) {
                                : 0;
     if (!hit) continue;
     sadd(&r, "%s- %s: %s `%s`\n", found ? "" : "Seen on the console (a hint, not proof):\n\n", m->label,
-         m->kind == 'p' ? "process" : m->kind == 'f' ? "found" : "found in /data:", m->what);
+         m->kind == 'p' ? "running, process" : m->kind == 'f' ? "folder or file (may be from an earlier setup)"
+                                                              : "in /data (may be from an earlier setup)",
+         m->what);
     found++;
   }
   if (!found) sadd(&r, "Nothing known was seen on the console.\n");

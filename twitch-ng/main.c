@@ -24,6 +24,7 @@
 
 #include <fcntl.h>
 #include <pthread.h>
+#include "thread.h"
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,9 +43,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.6-faac-nopreview"
+#define VERSION "7.6.2-faac-nopreview"
 #else
-#define VERSION "7.6-faac"
+#define VERSION "7.6.2-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
@@ -969,6 +970,15 @@ int main(void) {
     slog("[debug] detailed logging is on\n");
   }
   diag_log_console();
+  {
+    pthread_attr_t a;
+    size_t def = 0;
+    pthread_attr_init(&a);
+    pthread_attr_getstacksize(&a, &def);
+    pthread_attr_destroy(&a);
+    slog("[boot] default thread stack %zu KB (ours: audio %d KB, others %d KB)\n", def / 1024, STACK_AUDIO / 1024,
+         STACK_WORK / 1024);
+  }
   import_old_key();
   scenes_init(DIR "/scenes");
   slog("[boot] settings loaded\n");
@@ -988,7 +998,7 @@ int main(void) {
     return 1;
   }
   pthread_t w;
-  pthread_create(&w, NULL, watcher, NULL);
+  thread_start(&w, watcher, NULL, STACK_WORK);
   notify("Twitch control page: http://<PS5 IP>:%d", PORT);
   slog("[boot] started\n");
   log_sync();

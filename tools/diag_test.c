@@ -39,10 +39,11 @@ static const char *secret[] = {"CoolStreamer99", "coolstreamer99", "123456789", 
                                "live_987654321_AbCdEfGhIjKlMnOpQrStUvWxYz", "192.168.1.50", "10.0.0.5",
                                "203.0.113.77", "myhouse.duckdns.org", "me@example.com", "Grandma Birthday",
                                "a1b2c3d4e5f6a1b2c3d4e5f6a1", "fe80::1c2b:3a4d:5e6f", "aa:bb:cc:dd:ee:ff",
-                               "secretrefresh0123456789abcdef", "dev1ce0code9xyz", NULL};
+                               "secretrefresh0123456789abcdef", "dev1ce0code9xyz", "MyHouse.DuckDNS.org", NULL};
 /* Must still be there afterwards. */
 static const char *keep[] = {"live-sjc.twitch.tv", "a.rtmps.youtube.com", "1.1.1.1", "127.0.0.1", "daemon.log",
-                             "settings.json", "v7.6", "twitch-ng76.elf", "12:34:56", "PPSA01234", "443", NULL};
+                             "settings.json", "v7.6", "twitch-ng76.elf", "12:34:56", "PPSA01234", "443",
+                             "1920x1080@59.94", "NetStream.Publish.Start", NULL};
 
 static const char *lines[] = {
     "12:34:56 [twitch] logged in as CoolStreamer99",
@@ -61,6 +62,9 @@ static const char *lines[] = {
     "[net] via fe80::1c2b:3a4d:5e6f mac aa:bb:cc:dd:ee:ff",
     "contact me@example.com about daemon.log and settings.json",
     "[game] now playing Astro Bot (PPSA01234) on 127.0.0.1, v7.6 build twitch-ng76.elf.",
+    "[stream] starting: 1920x1080@59.94 6000 kbps + AAC 160 kbps -> youtube",
+    "[rtmp] status: NetStream.Publish.Start",
+    "[rtmp] connecting to MyHouse.DuckDNS.org (8.8.8.8:443)",
     NULL};
 
 static int check(const char *label, const char *text) {
@@ -95,6 +99,7 @@ int main(int argc, char **argv) {
       {"CFI-1015A", "PS5 (original), disc (CFI-10xxA)"}, {"CFI-1216B", "PS5 (original), digital (CFI-12xxB)"},
       {"CFI-2015", "PS5 Slim (CFI-20xx)"}, {"CFI-2016B", "PS5 Slim, digital (CFI-20xxB)"},
       {"CFI-7016", "PS5 Pro (CFI-70xx)"}, {"CFI-7021B", "PS5 Pro (CFI-70xxB)"},
+      {"CFI-7116", "PS5 Pro (CFI-71xx)"}, {"CFI-2116B", "PS5 Slim, digital (CFI-21xxB)"},
       {"", "unknown model"}, {"DFI-T1000AA", "unknown model"}, {NULL, NULL}};
   for (int i = 0; models[i].raw; i++) {
     diag_model_text(models[i].raw, model, sizeof model);

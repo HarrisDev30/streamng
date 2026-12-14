@@ -162,7 +162,12 @@ mic_mix_t *mic_mix_new(void) {
 void mic_mix_free(mic_mix_t *m) {
   if (!m) return;
   if (m->dn) rnnoise_destroy(m->dn);
-  if (m->dn_model) rnnoise_model_free(m->dn_model);
+  /* Not rnnoise_model_free(): rnnoise_model_from_buffer() leaves the model's
+   * `file` field unset, and rnnoise_model_free() fclose()s it. On a PC fresh
+   * memory is usually zero, so that passed; on the PS5 it crashed every stream
+   * stop after noise removal had run. A model made from a buffer owns nothing
+   * but itself. */
+  free(m->dn_model);
   free(m->game.buf);
   free(m->mix.buf);
   free(m->lagbuf);
@@ -220,7 +225,7 @@ static void ns_update(mic_mix_t *m) {
     m->dn_model = rnnoise_model_from_buffer(rnnoise_model_blob, (int)(rnnoise_model_blob_end - rnnoise_model_blob));
     m->dn = m->dn_model ? rnnoise_create(m->dn_model) : NULL;
     if (!m->dn) {
-      if (m->dn_model) rnnoise_model_free(m->dn_model);
+      free(m->dn_model); /* not rnnoise_model_free(): see mic_mix_free() */
       m->dn_model = NULL;
       m->ns_failed = 1;
       want = 0;

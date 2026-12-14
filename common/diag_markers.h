@@ -17,6 +17,7 @@
 /* HENs and kernel helpers */
 {"etaHEN", 'p', "etaHEN"},
 {"etaHEN", 'f', "/data/etaHEN"},
+{"OnionHEN", 'p', "onion_"}, /* onion_daemon.elf, onion_util.elf, onion_elfldr.elf (seen on a console) */
 {"OnionHEN", 'f', "/data/OnionHEN"},
 {"OnionHEN", 'f', "/user/data/OnionHEN"},
 {"kstuff (kstuff-ng / kstuff-lite)", 'p', "kstuff"},

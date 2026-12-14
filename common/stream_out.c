@@ -4,6 +4,7 @@
 #include "stream_log.h"
 
 #include <pthread.h>
+#include "thread.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -266,7 +267,7 @@ stream_out_t *stream_out_start(const char *name, const char *url, const char *ke
   so->drop_video = 1;
   pthread_mutex_init(&so->mtx, NULL);
   pthread_cond_init(&so->cv, NULL);
-  if (pthread_create(&so->thr, NULL, sender, so) != 0) {
+  if (thread_start(&so->thr, sender, so, STACK_WORK) != 0) {
     free(so);
     return NULL;
   }

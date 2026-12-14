@@ -9,6 +9,7 @@
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <sys/user.h>
+#include <unistd.h>
 
 int sceKernelGetHwModelName(char *);
 int sceKernelGetCpuTemperature(int *);
@@ -49,9 +50,11 @@ int diag_processes(char *out, size_t cap) {
     struct kinfo_proc *ki = (struct kinfo_proc *)(buf + off);
     if (ki->ki_structsize <= 0) break;
     off += (size_t)ki->ki_structsize;
-    size_t l = strnlen(ki->ki_comm, sizeof ki->ki_comm);
+    /* Loaders start us as "payload.elf"; name ourselves so we don't count as an unknown payload. */
+    const char *nm = ki->ki_pid == getpid() ? "twitch-ng (this payload)" : ki->ki_comm;
+    size_t l = ki->ki_pid == getpid() ? strlen(nm) : strnlen(nm, sizeof ki->ki_comm);
     if (!l || used + l + 2 > cap) continue;
-    memcpy(out + used, ki->ki_comm, l);
+    memcpy(out + used, nm, l);
     used += l;
     out[used++] = 0;
     n++;

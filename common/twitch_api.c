@@ -5,6 +5,7 @@
 #include "stream_log.h"
 
 #include <pthread.h>
+#include "thread.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -302,7 +303,7 @@ int twitch_login_start(char *user_code, size_t ucap, char *uri, size_t urcap, ch
   cJSON_Delete(j);
   free(resp);
   pthread_t t;
-  pthread_create(&t, NULL, poll_thread, NULL);
+  thread_start(&t, poll_thread, NULL, STACK_WORK);
   pthread_detach(t);
   return 0;
 }

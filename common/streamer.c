@@ -16,6 +16,7 @@
 #include "stream_out.h"
 
 #include <pthread.h>
+#include "thread.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -871,8 +872,8 @@ static void *controller(void *arg) {
   if (!g_cap) slog("[video] capture not available yet (no game running?)\n");
 
   g_t0 = now_ms();
-  pthread_create(&vt, NULL, video_thread, NULL);
-  pthread_create(&at, NULL, audio_thread, NULL);
+  thread_start(&vt, video_thread, NULL, STACK_WORK);
+  thread_start(&at, audio_thread, NULL, STACK_AUDIO);
 
   long next_stats = STATS_EVERY_MS;
   while (!g_stop) {
@@ -912,7 +913,7 @@ int streamer_start(const streamer_cfg_t *cfg) {
   g_scfg = *cfg;
   if (g_scfg.bitrate_kbps < 1000 || g_scfg.bitrate_kbps > 8000) g_scfg.bitrate_kbps = 6000;
   g_running = 1;
-  if (pthread_create(&g_ctl, NULL, controller, NULL) != 0) {
+  if (thread_start(&g_ctl, controller, NULL, STACK_WORK) != 0) {
     g_running = 0;
     return -1;
   }
