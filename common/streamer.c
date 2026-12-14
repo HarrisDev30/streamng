@@ -783,9 +783,9 @@ static void stats(const char *label, long t) {
       mic_mix_stats_t ms;
       mic_mix_stats(g_mx, &ms);
       dlog("[mix] lag %d offset %d k %.3f cancel %.0f dB fallback %d resyncs %ld relags %ld | voice %d mic %.0f dB "
-           "threshold %.0f dB game %.1f dB | noise removal %d (%.2f%% CPU)\n",
+           "threshold %.0f dB game %.1f dB | noise removal %d (%.2f%% CPU) | mic limiter %.1f dB, %.1f s so far\n",
            ms.lag, ms.offset, ms.game_in_mix, ms.cancel_db, ms.fallback, ms.resyncs, ms.relags, ms.voice, ms.mic_db,
-           ms.threshold_db, ms.duck_db, ms.noise_removal, ms.ns_load);
+           ms.threshold_db, ms.duck_db, ms.noise_removal, ms.ns_load, ms.mic_limit_db, ms.limited_s);
     }
     pthread_mutex_unlock(&g_mx_mtx);
   }

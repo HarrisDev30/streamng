@@ -17,6 +17,12 @@ extern const unsigned char rnnoise_model_blob[], rnnoise_model_blob_end[];
 
 #define SR 48000
 #define UNITS 5           /* counter units per sample */
+/* Mic limiter: a loud word (or a hot mic such as the controller's with +8 dB)
+ * is turned down smoothly to this level instead of saturating the soft clipper
+ * at the output; the game is never touched by it. */
+#define MIC_LIMIT 0.5f        /* -6 dBFS */
+#define MIC_LIMIT_ATT_MS 1.0f /* turn down within a millisecond */
+#define MIC_LIMIT_REL_MS 200.0f
 #define MIX_LAG 256       /* the mix usually runs this many samples behind the game */
 #define LAG_RANGE 2048    /* ...but measured: at the start and when it won't line up, -LAG_RANGE..+LAG_RANGE */
 #define LAG_WIN 4096      /* samples compared per measurement (85 ms) */
@@ -48,6 +54,8 @@ struct mic_mix {
 
   /* settings */
   float duck_lin, mic_gain;
+  float lim_g, lim_att, lim_rel; /* mic limiter gain and its attack/release coefficients */
+  double limited_s;              /* time spent turning the voice down by over 1 dB */
   int muted;
   int game_off;  /* only the mic (a scene is up) */
   float game_g;  /* smoothed game gain for game_off: 1 -> 0 */
@@ -153,6 +161,9 @@ mic_mix_t *mic_mix_new(void) {
     return NULL;
   }
   pthread_mutex_init(&m->st_mtx, NULL);
+  m->lim_g = 1.0f;
+  m->lim_att = expf(-1.0f / (MIC_LIMIT_ATT_MS * 0.001f * SR));
+  m->lim_rel = expf(-1.0f / (MIC_LIMIT_REL_MS * 0.001f * SR));
   mic_mix_set_timing(m, DEF_ATTACK_MS, DEF_HOLD_MS, DEF_RELEASE_MS, DEF_VOICE_MIN_DB);
   mic_mix_set(m, -12.0f, 8.0f, 0);
   mic_mix_reset(m);
@@ -176,6 +187,7 @@ void mic_mix_free(mic_mix_t *m) {
 }
 
 void mic_mix_reset(mic_mix_t *m) {
+  m->lim_g = 1.0f;
   ring_clear(&m->game);
   ring_clear(&m->mix);
   m->out_set = 0;
@@ -554,8 +566,13 @@ int mic_mix_pull(mic_mix_t *m, float *out, int max_frames) {
       float target = (m->voice_raw || m->hold > 0) ? m->duck_lin : 1.0f;
       float c = target < m->duck ? m->att : m->rel;
       m->duck = target + (m->duck - target) * c;
-      l = gm[0] * m->duck * m->game_g + ml * m->mic_gain;
-      r = gm[1] * m->duck * m->game_g + mr * m->mic_gain;
+      float vl = ml * m->mic_gain, vr = mr * m->mic_gain;
+      float pk = fmaxf(fabsf(vl), fabsf(vr));
+      float tg = pk > MIC_LIMIT ? MIC_LIMIT / pk : 1.0f;
+      m->lim_g = tg + (m->lim_g - tg) * (tg < m->lim_g ? m->lim_att : m->lim_rel);
+      if (m->lim_g < 0.891f) m->limited_s += 1.0 / SR; /* more than 1 dB down */
+      l = gm[0] * m->duck * m->game_g + vl * m->lim_g;
+      r = gm[1] * m->duck * m->game_g + vr * m->lim_g;
     }
     out[2 * i] = limit(l);
     out[2 * i + 1] = limit(r);
@@ -589,6 +606,8 @@ int mic_mix_pull(mic_mix_t *m, float *out, int max_frames) {
   m->st.frames_out = m->frames_out;
   m->st.noise_removal = m->ns_failed ? -1 : m->ns_on;
   m->st.ns_load = m->ns_load;
+  m->st.mic_limit_db = 20.0f * log10f(m->lim_g > 1e-6f ? m->lim_g : 1e-6f);
+  m->st.limited_s = m->limited_s;
   pthread_mutex_unlock(&m->st_mtx);
   return n;
 }

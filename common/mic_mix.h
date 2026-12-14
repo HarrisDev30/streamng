@@ -32,6 +32,8 @@ typedef struct {
   long frames_out;
   int noise_removal;  /* 1 running, 0 off, -1 the model would not load */
   float ns_load;      /* noise removal CPU time, % of one core */
+  float mic_limit_db; /* mic limiter right now, dB (0 = not turning the voice down) */
+  double limited_s;   /* seconds the limiter has turned the voice down by over 1 dB */
 } mic_mix_stats_t;
 
 mic_mix_t *mic_mix_new(void);
