@@ -23,7 +23,8 @@ encrypted connection. You control it from your phone's browser.
   controller, the controller's own mic, or a USB headset or mic). The game
   plays at full volume and dips only while you talk; mic volume, how far the
   game dips, and a mute button are on the control page. Optional background
-  noise removal (RNNoise) takes fans, hum and clicks out of your mic.
+  noise removal (RNNoise) takes fans, hum and clicks out of your mic, and a
+  limiter turns loud words down smoothly instead of letting them distort.
 - **Scenes**: full-screen pictures viewers see instead of the game, like
   OBS scenes. Make your own on your phone (*Starting soon*, *Be right back*,
   an ending screen, anything) from templates, colors, gradients, your own photo
@@ -151,7 +152,8 @@ YouTube Studio first.
    default). RNNoise cleans your voice before it's mixed in, so fans, hum and
    key clicks don't reach viewers or dip the game. Your voice arrives 30 ms
    later, which nobody notices; the setting shows how much CPU it uses while
-   streaming.
+   streaming. It helps most with the controller's built-in mic, which also
+   hears your TV: without it, game sound from the TV can count as talking.
 
 Tested with a USB headset (a wireless headset's USB dongle). A headset on the
 controller and the controller's own mic go through the same PS5 mix, so they
