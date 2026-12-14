@@ -32,6 +32,11 @@ typedef int (*fn_ra_slot_t)(uint32_t fid, uint32_t *slot, uint32_t *x);
 typedef int (*fn_ra_change_state_t)(uint32_t fid, const char *state, uint32_t arg3, uint32_t pid);
 
 #define RA_FID_SCREEN_SHARE 165u /* 0xa5: SCE_RESOURCE_ARBITRATOR_FEATURE_ID_SCREEN_SHARE */
+/* Above 1080p, H.264 opens only on the 4K-capable encoder profiles 177/182
+ * (SceRemotePlay's own ids); on 165 it fails with 0x8195000a. Source:
+ * ProsperoSunshine docs/re/avcap2-exports.md#L335-L339. The capture mode
+ * (purpose 5, ShareScreen) and its encoder preset stay the same. */
+#define RA_FID_4K 182u
 
 static struct {
     int loaded;
@@ -67,7 +72,7 @@ struct stream_avcap {
     int a2_started;
     uint8_t *abuf2;
     int av_inited;
-    int ra_started;
+    uint32_t ra_id;   /* resource profile claimed for this capture (165, or 182 above 1080p), 0 = none */
     int have_enc_mem;
     uint8_t enc_mem[0x50];
 
@@ -174,15 +179,25 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
         goto fail;
     }
 
+    /* One profile per capture: 165 up to 1080p, 182 above (only that one:
+     * holding 165 as well may keep 182 from being granted). */
+    const uint32_t ra = res_code >= 5 ? RA_FID_4K : RA_FID_SCREEN_SHARE;
     if (g_av.ra_change_state) {
-        int crc = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "RUNNING", 0, (uint32_t)getpid());
-        slog("[avcap] RA ChangeState(165, RUNNING) -> %#x\n", crc);
-        if (crc >= 0) c->ra_started = 1;
+        int crc = g_av.ra_change_state(ra, "RUNNING", 0, (uint32_t)getpid());
+        slog("[avcap] RA ChangeState(%u, RUNNING) -> %#x\n", ra, crc);
+        if (crc >= 0) c->ra_id = ra;
     }
     if (g_av.ra_slot) {
+        /* 165 gets its slot at once; 182 may take a moment: wait up to 6 s for it */
         uint32_t slot = 0xffffffffu, x = 0;
-        int srs = g_av.ra_slot(RA_FID_SCREEN_SHARE, &slot, &x);
-        slog("[avcap] RA slot(165) -> rc=%#x slot=%#x\n", srs, slot);
+        int srs = 0, tries = 0, max_tries = ra == RA_FID_SCREEN_SHARE ? 1 : 30;
+        for (; tries < max_tries; tries++) {
+            slot = 0xffffffffu;
+            srs = g_av.ra_slot(ra, &slot, &x);
+            if (slot != 0xffffffffu) break;
+            if (tries + 1 < max_tries) usleep(200 * 1000);
+        }
+        slog("[avcap] RA slot(%u) -> rc=%#x slot=%#x after %d ms\n", ra, srs, slot, tries * 200);
     }
 
     /* Fetch SPS/PPS */
@@ -193,7 +208,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     put32(nreq + 0x10, res_code);
     put32(nreq + 0x14, fps_code);
     put32(nreq + 0x1c, 0); /* codec 0 = H.264 */
-    put32(nreq + 0x20, RA_FID_SCREEN_SHARE);
+    put32(nreq + 0x20, ra);
     rc = g_av.GetNonVclNalUnitStream2(nreq, nout);
     if (rc >= 0) {
         uint64_t sl = get64(nout + 0x10);
@@ -219,7 +234,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     put32(q + 0x18, res_code);
     put32(q + 0x1c, fps_code);
     put32(q + 0x24, 0);
-    put32(q + 0x28, RA_FID_SCREEN_SHARE);
+    put32(q + 0x28, ra);
     put64(q + 0x30, 0x58);
     put64(q + 0x38, 0x18);
     put64(q + 0x50, 0x10);
@@ -255,7 +270,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     put32(blk + 0x018, res_code);
     put32(blk + 0x01c, fps_code);
     put32(blk + 0x024, 0);
-    put32(blk + 0x028, RA_FID_SCREEN_SHARE);
+    put32(blk + 0x028, ra);
 
     put64(blk + 0x030, 0x58);
     put64(blk + 0x038, 0x18);
@@ -288,6 +303,11 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     blk[0x2b4 + delta] = 1;
 
     rc = g_av.OpenVideo(&c->vh, blk, 0);
+    /* a freshly claimed profile may not be granted yet: 0x81950008 = not active */
+    for (int i = 0; rc == (int)0x81950008 && ra != RA_FID_SCREEN_SHARE && i < 10; i++) {
+        usleep(200 * 1000);
+        rc = g_av.OpenVideo(&c->vh, blk, 0);
+    }
     if (rc < 0) {
         slog("[avcap] OpenVideo(%ux%u@%u %u bps) failed: %#x\n",
              cfg->width, cfg->height, fps_num, bitrate, rc);
@@ -426,9 +446,7 @@ void stream_avcap_close(stream_avcap_t *c) {
     if (c->ah2) g_av.Close(c->ah2);
     if (c->have_enc_mem) g_av.FreeEncoderVideoMemory(c->enc_mem + 0x10, c->enc_mem + 0x30);
     if (c->av_inited) g_av.Terminate();
-    if (c->ra_started && g_av.ra_change_state) {
-        g_av.ra_change_state(RA_FID_SCREEN_SHARE, "STOP", 0, (uint32_t)getpid());
-    }
+    if (c->ra_id && g_av.ra_change_state) g_av.ra_change_state(c->ra_id, "STOP", 0, (uint32_t)getpid());
     free(c->vbuf);
     free(c->abuf);
     free(c->abuf2);
