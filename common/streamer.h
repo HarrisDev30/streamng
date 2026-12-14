@@ -88,6 +88,9 @@ void streamer_set_transitions(int on);
  * "Include Your Mic's Audio" setting) instead of game audio only (profile 5).
  * Mute switches back to game audio until unmuted. Both work live. */
 void streamer_set_mic(int on);
+/* Test (settings API "audio_swap"): 1440p streams open the mic mix and game
+ * feeds under profile 165 before the video takes 182. */
+void streamer_set_audio_swap(int on);
 void streamer_set_mic_mute(int mute);
 int streamer_mic_muted(void);
 int streamer_mic_unavailable(void); /* profile 0 wouldn't open; retrying */

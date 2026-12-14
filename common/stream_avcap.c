@@ -155,7 +155,11 @@ int stream_avcap_global_init(void) {
 }
 
 static int open_audio(stream_avcap_t *c);
+static int open_audio_handle(uint32_t profile, uint64_t *out);
+static volatile uint32_t g_audio_profile = 5;
 static volatile uint32_t g_ra_override; /* the audio probe picks 177 or 182 */
+static volatile int g_audio_swap;        /* test: above 1080p, open the audio under 165 first */
+void stream_avcap_set_audio_swap(int on) { g_audio_swap = on ? 1 : 0; }
 
 stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     if (!g_av.loaded && stream_avcap_global_init() != 0) return NULL;
@@ -189,6 +193,30 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     /* One profile per capture: 165 up to 1080p, 182 above (only that one:
      * holding 165 as well may keep 182 from being granted). */
     const uint32_t ra = g_ra_override ? g_ra_override : res_code >= 5 ? RA_FID_4K : RA_FID_SCREEN_SHARE;
+    /* Swap test: with 182 held, the PS5's mix with the mic (purpose 0) is
+     * silent. Open the audio feeds under 165 as at 1080p, release 165, then
+     * claim 182 for the video, and see if the open handles keep delivering. */
+    int audio_early = 0;
+    if (ra != RA_FID_SCREEN_SHARE && g_audio_swap && g_av.ra_change_state) {
+        int crc = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "RUNNING", 0, (uint32_t)getpid());
+        uint32_t slot = 0xffffffffu, x = 0;
+        if (g_av.ra_slot) g_av.ra_slot(RA_FID_SCREEN_SHARE, &slot, &x);
+        int arc = open_audio(c);
+        int a2rc = -1;
+        if (arc >= 0 && g_audio_profile == 0) { /* the game feed beside the mic mix, as the streamer would */
+            if (!c->abuf2) c->abuf2 = aligned_alloc(64, 0x2000);
+            uint64_t ah = 0;
+            a2rc = c->abuf2 ? open_audio_handle(5, &ah) : -1;
+            if (a2rc >= 0) {
+                c->ah2 = ah;
+                c->a2_started = 1;
+            }
+        }
+        int src = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "STOP", 0, (uint32_t)getpid());
+        slog("[avcap] swap test: 165 RUNNING %#x slot %#x -> audio purpose %u %#x, game feed %#x -> 165 STOP %#x\n", crc,
+             slot, g_audio_profile, arc, a2rc, src);
+        audio_early = arc >= 0;
+    }
     if (g_av.ra_change_state) {
         int crc = g_av.ra_change_state(ra, "RUNNING", 0, (uint32_t)getpid());
         slog("[avcap] RA ChangeState(%u, RUNNING) -> %#x\n", ra, crc);
@@ -338,7 +366,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     c->v_started = 1;
     g_av.RequestKeyFrame(c->vh);
 
-    rc = open_audio(c);
+    rc = audio_early ? 0 : open_audio(c);
     if (rc < 0)
         slog("[avcap] audio capture not available yet: %#x (retrying while live)\n", rc);
 
@@ -362,13 +390,11 @@ fail:
  * 0 = the feed the PS5's own video clips use, which includes the mic when
  * "Include Your Mic's Audio" is on (found 2026-12-10 with tools/avaudio-probe:
  * profiles 0-7 open from a payload, 8+ give 0x81950001). */
-static volatile uint32_t g_audio_profile = 5;
 void stream_avcap_set_audio_profile(uint32_t profile) { g_audio_profile = profile; }
 int stream_avcap_audio_profile(stream_avcap_t *c) { return c && c->a_started ? c->a_profile : -1; }
 
 /* OpenAudio: profile 5 (share ring) or as set above, format 0 (48kHz stereo
  * float32 PCM). On the Home screen OpenAudio returns 0x81950008 (busy) until a game runs. */
-static int open_audio_handle(uint32_t profile, uint64_t *out);
 
 static int open_audio(stream_avcap_t *c) {
     uint32_t profile = g_audio_profile;

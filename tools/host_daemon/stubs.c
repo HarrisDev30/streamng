@@ -188,3 +188,4 @@ int stream_avcap_audio_probe(uint32_t ra, int quiet_ms, int talk_ms, void (*cue)
   printf("[sim] audio probe for RA %u: no capture on a PC\n", ra);
   return -1;
 }
+void streamer_set_audio_swap(int on) { printf("[sim] audio swap test %s\n", on ? "on" : "off"); }

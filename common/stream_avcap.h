@@ -23,6 +23,10 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg);
 /* Stop and release all handles + ResourceArbitrator(165) display slot. */
 void stream_avcap_close(stream_avcap_t *cap);
 
+/* Test: above 1080p, open the audio feeds under profile 165 before the 4K
+ * profile takes over the video (see stream_avcap_open). */
+void stream_avcap_set_audio_swap(int on);
+
 /* Debug: open a 1440p capture holding resource profile `ra` (177 or 182) and
  * measure every audio feed (purposes 0-7, with and without the profile
  * named) for quiet_ms, then talk_ms; `cue` shows the prompts on the TV.
