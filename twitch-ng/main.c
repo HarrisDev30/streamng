@@ -18,6 +18,7 @@
 #include "scenes.h"
 #include "https.h"
 #include "stream_log.h"
+#include "stream_avcap.h"
 #include "streamer.h"
 #include "twitch_api.h"
 #include "web_index.h"
@@ -43,9 +44,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.7.3-faac-nopreview"
+#define VERSION "7.7.7-faac-nopreview"
 #else
-#define VERSION "7.7.3-faac"
+#define VERSION "7.7.7-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
@@ -363,6 +364,7 @@ static char *json_status(void) {
   cJSON_AddNumberToObject(st, "ns_load", s.ns_load);
   cJSON_AddNumberToObject(st, "height", s.height);
   cJSON_AddBoolToObject(st, "res_fallback", s.res_fallback);
+  cJSON_AddBoolToObject(st, "mic_off_hires", s.mic_off_hires);
   cJSON_AddNumberToObject(st, "brb_reason", s.brb_reason);
   cJSON_AddStringToObject(st, "scene", s.scene);
   cJSON_AddNumberToObject(st, "ending_s", g_ending_until ? (double)(g_ending_until > time(NULL) ? g_ending_until - time(NULL) : 0) : -1);
@@ -503,6 +505,11 @@ static const char *jget(cJSON *j, const char *k) {
 }
 
 static void boot_mark(const char *step); /* below main()'s helpers */
+
+static void probe_cue(const char *m) {
+  notify("%s", m);
+  slog("[probe] cue: %s\n", m);
+}
 
 /* ---------------- bug report ---------------- */
 
@@ -837,6 +844,29 @@ static void handle(const http_req_t *q, http_resp_t *r) {
   } else if (post && !strcmp(q->path, "/api/twitch/logout")) {
     twitch_logout();
     http_reply_json(r, 200, msg_json(1, "logged out"));
+
+  } else if (post && !strcmp(q->path, "/api/debug/audioprobe")) {
+    /* 1440p audio research: which feeds live under profiles 182 and 177 */
+    streamer_status_t ss;
+    streamer_status(&ss);
+    if (ss.running) {
+      http_reply_json(r, 409, msg_json(0, "stop the stream first"));
+    } else {
+      /* {"ra":177} or {"ra":182} runs one profile; no body runs 182 then 177 */
+      cJSON *x = body ? cJSON_GetObjectItem(body, "ra") : NULL;
+      int one = cJSON_IsNumber(x) && (x->valuedouble == 177 || x->valuedouble == 182) ? (int)x->valuedouble : 0;
+      slog("[probe] audio probe starting\n");
+      /* {"dump":true}: also save every live feed raw to /data/twitch-ng/probe/ */
+      const char *dump = cJSON_IsTrue(body ? cJSON_GetObjectItem(body, "dump") : NULL) ? DIR "/probe" : NULL;
+      if (dump) mkdir(dump, 0755);
+      int rc = stream_avcap_audio_probe(one ? (uint32_t)one : 182, 6000, 6000, probe_cue, dump);
+      if (rc == 0 && !one) {
+        sleep(2);
+        rc = stream_avcap_audio_probe(177, 6000, 6000, probe_cue, dump);
+      }
+      log_sync();
+      http_reply_json(r, 200, msg_json(rc >= 0, rc == 0 ? "probe done: see daemon.log" : rc == 1 ? "probe done, a reader stayed blocked: restart the daemon" : "a capture would not open: see daemon.log"));
+    }
 
   } else if (!strcmp(q->path, "/api/diag/report")) {
     char *rep = bug_report();

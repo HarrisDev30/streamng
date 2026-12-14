@@ -53,6 +53,7 @@ typedef struct {
   char last_error[160];
   int height;       /* the stream's picture height now: 1080 or 1440 */
   int res_fallback; /* 1440p was asked for, the PS5 would only capture 1080p */
+  int mic_off_hires; /* the mic is on, but a 1440p stream carries game audio only */
   /* Per destination. The fields above add them up: connected = any is up,
    * tls = every connected one is encrypted, kbps and counts are totals,
    * queue_ms is the largest. */

@@ -4,6 +4,10 @@
 #include "stream_log.h"
 
 #include <ps5/kernel.h>
+#include <math.h>
+#include <pthread.h>
+#include <time.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -73,6 +77,7 @@ struct stream_avcap {
     uint8_t *abuf2;
     int av_inited;
     uint32_t ra_id;   /* resource profile claimed for this capture (165, or 182 above 1080p), 0 = none */
+    uint32_t ra_extra; /* 165 claimed as well, after 182 (above 1080p), 0 = none */
     int have_enc_mem;
     uint8_t enc_mem[0x50];
 
@@ -86,6 +91,7 @@ struct stream_avcap {
     uint8_t *vbuf;
     size_t   vcap;
     uint8_t *abuf;
+    volatile int probe_stop, probe_vdone; /* audio probe's video drain thread */
     size_t   acap;
 
 };
@@ -149,6 +155,7 @@ int stream_avcap_global_init(void) {
 }
 
 static int open_audio(stream_avcap_t *c);
+static volatile uint32_t g_ra_override; /* the audio probe picks 177 or 182 */
 
 stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     if (!g_av.loaded && stream_avcap_global_init() != 0) return NULL;
@@ -181,7 +188,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
 
     /* One profile per capture: 165 up to 1080p, 182 above (only that one:
      * holding 165 as well may keep 182 from being granted). */
-    const uint32_t ra = res_code >= 5 ? RA_FID_4K : RA_FID_SCREEN_SHARE;
+    const uint32_t ra = g_ra_override ? g_ra_override : res_code >= 5 ? RA_FID_4K : RA_FID_SCREEN_SHARE;
     if (g_av.ra_change_state) {
         int crc = g_av.ra_change_state(ra, "RUNNING", 0, (uint32_t)getpid());
         slog("[avcap] RA ChangeState(%u, RUNNING) -> %#x\n", ra, crc);
@@ -198,6 +205,16 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
             if (tries + 1 < max_tries) usleep(200 * 1000);
         }
         slog("[avcap] RA slot(%u) -> rc=%#x slot=%#x after %d ms\n", ra, srs, slot, tries * 200);
+    }
+    /* Above 1080p, once 182 is granted, also claim 165: the audio feeds (the
+     * game-only one the mic mixer subtracts) may need it. Claimed first, 165
+     * kept 182 from ever being granted (v7.7.2). */
+    if (ra != RA_FID_SCREEN_SHARE && g_av.ra_change_state) {
+        int crc = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "RUNNING", 0, (uint32_t)getpid());
+        if (crc >= 0) c->ra_extra = RA_FID_SCREEN_SHARE;
+        uint32_t slot = 0xffffffffu, x = 0;
+        int srs = g_av.ra_slot ? g_av.ra_slot(RA_FID_SCREEN_SHARE, &slot, &x) : -1;
+        slog("[avcap] RA ChangeState(165, RUNNING) -> %#x, slot -> rc=%#x slot=%#x\n", crc, srs, slot);
     }
 
     /* Fetch SPS/PPS */
@@ -446,6 +463,7 @@ void stream_avcap_close(stream_avcap_t *c) {
     if (c->ah2) g_av.Close(c->ah2);
     if (c->have_enc_mem) g_av.FreeEncoderVideoMemory(c->enc_mem + 0x10, c->enc_mem + 0x30);
     if (c->av_inited) g_av.Terminate();
+    if (c->ra_extra && g_av.ra_change_state) g_av.ra_change_state(c->ra_extra, "STOP", 0, (uint32_t)getpid());
     if (c->ra_id && g_av.ra_change_state) g_av.ra_change_state(c->ra_id, "STOP", 0, (uint32_t)getpid());
     free(c->vbuf);
     free(c->abuf);
@@ -524,4 +542,186 @@ int stream_avcap_read_audio_pcm(stream_avcap_t *c, float *out, size_t max_frames
     memcpy(out, c->abuf, frames * 2 * sizeof(float));
     if (info16) memcpy(info16, ainfo, sizeof ainfo);
     return (int)frames;
+}
+
+/* ---------------- debug: audio feed probe ---------------- */
+
+/* Which audio feeds are alive while a 1440p capture holds resource profile
+ * `ra` (177 or 182), and which carry the mic: every OpenAudio purpose 0-7,
+ * with the profile at cfg+0x1c and without, read at once (one thread each,
+ * blocking reads) for a quiet window then a talking window. Results go to
+ * the log. Not for streaming: the caller makes sure no stream runs. */
+typedef struct {
+    uint64_t h;
+    int purpose, rafield, open_rc;
+    volatile int stop, done;
+    long t0_ms, quiet_ms;
+    double e[2];  /* energy per window */
+    long n[2];    /* samples per window */
+    long zeros[2];
+    float peak[2];
+    long reads, errs;
+    int last_err;
+    FILE *dump; /* raw float32 stereo 48 kHz, flushed every read */
+} probe_ch_t;
+
+static long probe_now_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec * 1000L + t.tv_nsec / 1000000L;
+}
+
+static void *probe_reader(void *arg) {
+    probe_ch_t *p = arg;
+    float *buf = malloc(0x4000);
+    uint8_t info[0x10];
+    while (buf && !p->stop) {
+        int n = g_av.ReadAudio(p->h, buf, 0x4000, info, 0);
+        if (n < 0) {
+            p->errs++;
+            p->last_err = n;
+            if (p->errs > 50) break;
+            usleep(20 * 1000);
+            continue;
+        }
+        p->reads++;
+        if (p->dump && n > 0) {
+            fwrite(buf, 1, (size_t)n, p->dump);
+            fflush(p->dump);
+        }
+        int w = probe_now_ms() - p->t0_ms < p->quiet_ms ? 0 : 1;
+        int cnt = n / (int)sizeof(float);
+        for (int i = 0; i < cnt; i++) {
+            float x = buf[i];
+            p->e[w] += (double)x * x;
+            if (x == 0.0f) p->zeros[w]++;
+            float a = x < 0 ? -x : x;
+            if (a > p->peak[w]) p->peak[w] = a;
+        }
+        p->n[w] += cnt;
+    }
+    free(buf);
+    p->done = 1;
+    return NULL;
+}
+
+static void *probe_video(void *arg) {
+    stream_avcap_t *c = arg;
+    uint8_t *out = malloc(4u << 20);
+    int key;
+    uint64_t pts;
+    while (out && !c->probe_stop) stream_avcap_read_video(c, out, 4u << 20, &key, &pts);
+    free(out);
+    c->probe_vdone = 1;
+    return NULL;
+}
+
+static double probe_db(double e, long n) {
+    if (n <= 0) return -999;
+    double r = e / (double)n;
+    return r > 1e-20 ? 10.0 * log10(r) : -200;
+}
+
+int stream_avcap_audio_probe(uint32_t ra, int quiet_ms, int talk_ms, void (*cue)(const char *msg),
+                             const char *dump_dir) {
+    stream_avcap_cfg_t cfg = {2560, 1440, 60, 15000000u, 0};
+    g_ra_override = ra;
+    stream_avcap_t *c = stream_avcap_open(&cfg);
+    g_ra_override = 0;
+    if (!c) {
+        slog("[probe] RA %u: 1440p capture would not open\n", ra);
+        return -1;
+    }
+    slog("[probe] RA %u: 1440p capture open (main audio purpose %d)\n", ra, c->a_profile);
+    pthread_t vt;
+    c->probe_stop = 0;
+    c->probe_vdone = 0;
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstacksize(&at, 256 * 1024);
+    pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
+    pthread_create(&vt, &at, probe_video, c);
+
+    static probe_ch_t ch[16]; /* outlives the call if a reader stays blocked */
+    memset(ch, 0, sizeof ch);
+    int nch = 0;
+    for (int purpose = 0; purpose < 8; purpose++) {
+        for (int v = 0; v < 2; v++) {
+            probe_ch_t *p = &ch[nch++];
+            p->purpose = purpose;
+            p->rafield = v ? (int)ra : 0;
+            uint8_t ap[0x38] = {0};
+            put64(ap + 0x00, 0x38);
+            put64(ap + 0x08, 0x18);
+            put32(ap + 0x10, 0);
+            put32(ap + 0x14, (uint32_t)purpose);
+            put32(ap + 0x18, 0);
+            put32(ap + 0x1c, (uint32_t)p->rafield);
+            p->open_rc = g_av.OpenAudio(&p->h, ap, 0);
+            if (dump_dir && v == 0 && p->open_rc >= 0) { /* the profile field changed nothing: one copy each */
+                char path[300];
+                snprintf(path, sizeof path, "%s/ra%u_p%d.f32", dump_dir, ra, purpose);
+                p->dump = fopen(path, "wb");
+            }
+            if (p->open_rc >= 0) {
+                int src = g_av.Start(p->h);
+                if (src < 0) {
+                    g_av.Close(p->h);
+                    p->h = 0;
+                    p->open_rc = src;
+                }
+            } else {
+                p->h = 0;
+            }
+        }
+    }
+    if (cue) cue("Audio probe: stay quiet");
+    long t0 = probe_now_ms();
+    for (int i = 0; i < nch; i++) {
+        if (!ch[i].h) continue;
+        ch[i].t0_ms = t0;
+        ch[i].quiet_ms = quiet_ms;
+        pthread_t t;
+        if (pthread_create(&t, &at, probe_reader, &ch[i]) != 0) ch[i].done = 1;
+    }
+    while (probe_now_ms() - t0 < quiet_ms) usleep(50 * 1000);
+    if (cue) cue("Audio probe: TALK NOW");
+    while (probe_now_ms() - t0 < quiet_ms + talk_ms) usleep(50 * 1000);
+    if (cue) cue("Audio probe: done, thanks");
+    for (int i = 0; i < nch; i++) ch[i].stop = 1;
+    for (int i = 0; i < nch; i++)
+        if (ch[i].h) g_av.Stop(ch[i].h);
+    for (int k = 0; k < 40; k++) { /* up to 2 s for the readers to see it */
+        int busy = 0;
+        for (int i = 0; i < nch; i++) busy |= ch[i].h && !ch[i].done;
+        if (!busy) break;
+        usleep(50 * 1000);
+    }
+    slog("[probe] RA %u results: purpose/profile-field: open, reads, quiet dB (zero%%), talk dB (zero%%), peak\n", ra);
+    for (int i = 0; i < nch; i++) {
+        probe_ch_t *p = &ch[i];
+        if (!p->h) {
+            slog("[probe]   p%d ra=%d: open failed %#x\n", p->purpose, p->rafield, p->open_rc);
+            continue;
+        }
+        slog("[probe]   p%d ra=%d: reads %ld errs %ld (%#x) | quiet %.1f dB (%.0f%% zero) | talk %.1f dB (%.0f%% zero) | peak %.3f%s\n",
+             p->purpose, p->rafield, p->reads, p->errs, p->last_err, probe_db(p->e[0], p->n[0]),
+             p->n[0] ? 100.0 * p->zeros[0] / p->n[0] : 0, probe_db(p->e[1], p->n[1]),
+             p->n[1] ? 100.0 * p->zeros[1] / p->n[1] : 0, p->peak[0] > p->peak[1] ? p->peak[0] : p->peak[1],
+             p->done ? "" : " (reader still blocked)");
+    }
+    /* close what the readers are done with; a reader still blocked keeps its handle (leaked on purpose) */
+    for (int i = 0; i < nch; i++)
+        if (ch[i].h && ch[i].done) g_av.Close(ch[i].h);
+    c->probe_stop = 1;
+    for (int k = 0; k < 40 && !c->probe_vdone; k++) usleep(50 * 1000);
+    pthread_attr_destroy(&at);
+    int leaked = 0;
+    for (int i = 0; i < nch; i++) leaked |= ch[i].h && !ch[i].done;
+    if (leaked || !c->probe_vdone) {
+        slog("[probe] a reader is still blocked: keeping the capture open (restart the daemon after the probe)\n");
+        return 1;
+    }
+    stream_avcap_close(c);
+    return 0;
 }

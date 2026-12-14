@@ -23,6 +23,14 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg);
 /* Stop and release all handles + ResourceArbitrator(165) display slot. */
 void stream_avcap_close(stream_avcap_t *cap);
 
+/* Debug: open a 1440p capture holding resource profile `ra` (177 or 182) and
+ * measure every audio feed (purposes 0-7, with and without the profile
+ * named) for quiet_ms, then talk_ms; `cue` shows the prompts on the TV.
+ * Results go to the log. 0 = done, 1 = done but a reader stayed blocked
+ * (capture left open), -1 = the capture would not open. Never while streaming. */
+int stream_avcap_audio_probe(uint32_t ra, int quiet_ms, int talk_ms, void (*cue)(const char *msg),
+                             const char *dump_dir);
+
 /* Request an immediate IDR keyframe from the HW encoder. */
 void stream_avcap_request_keyframe(stream_avcap_t *cap);
 

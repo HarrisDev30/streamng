@@ -76,9 +76,17 @@ static uint64_t info_counter(const uint8_t info[16]) {
   return v;
 }
 
+static volatile int g_hi;           /* the stream is 2560x1440 (see the scene clips below) */
+static volatile int g_res_fallback; /* asked for 1440p, the PS5 only gave 1080p */
+
+/* The game-only audio feed: purpose 5 at 1080p. At 1440p (resource profile
+ * 182) feed 0, the PS5 mix with the mic, goes silent and 5 won't open beside
+ * it, so the game comes from purpose 1 and the mic is left out (v7.7.5 probe). */
+static int game_feed(void) { return g_hi ? 1 : 5; }
+
 static int want_profile(long t, long retry_at) {
-  if (!g_mic_on || g_mic_muted) return 5;
-  if (g_mic_unavailable && t < retry_at) return 5;
+  if (!g_mic_on || g_mic_muted || g_hi) return game_feed();
+  if (g_mic_unavailable && t < retry_at) return game_feed();
   return 0;
 }
 
@@ -125,8 +133,7 @@ static const scene_clip_t g_builtin_hi_in = {(uint8_t *)placeholder1440_in_data,
 /* The stream is 2560x1440: every scene frame must be too, so the picture size
  * never changes mid-stream (Twitch and YouTube don't promise to cope). A scene
  * without its 1440p version yet shows the 1440p built-in clip instead. */
-static volatile int g_hi;
-static volatile int g_res_fallback; /* asked for 1440p, the PS5 only gave 1080p */
+/* (g_hi, g_res_fallback: declared with the audio state above) */
 static char g_scene_on[24];             /* id on screen, under g_scene_mtx */
 
 /* the slot's looping clip and its fade-in clip, at the stream's size: its
@@ -647,9 +654,9 @@ static void *audio_thread(void *arg) {
     /* What to open: mic off -> game feed (5). Mic on -> the PS5's mic mix (0),
      * plus the game feed beside it for ducking; if that second feed won't
      * open, the plain mix, and mute then switches back to the game feed. */
-    int mic = g_mic_on && !(g_mic_unavailable && t < mic_retry_at);
+    int mic = g_mic_on && !g_hi && !(g_mic_unavailable && t < mic_retry_at);
     int want_dual = mic && mx && !(g_dual_unavailable && t < dual_retry_at);
-    int want = !mic ? 5 : (want_dual || !g_mic_muted) ? 0 : 5;
+    int want = !mic ? game_feed() : (want_dual || !g_mic_muted) ? 0 : game_feed();
     if (on && stream_avcap_audio_profile(c) != want) { /* mic switched on/off, or muted without ducking */
       stream_avcap_reset_audio(c);
       if (dual) stream_avcap_reset_audio2(c);
@@ -910,7 +917,7 @@ static void *controller(void *arg) {
     usleep(100 * 1000);
   }
   /* open the right audio feed from the start (the mic mix when the mic is on) */
-  stream_avcap_set_audio_profile(g_mic_on ? 0u : 5u);
+  stream_avcap_set_audio_profile(g_mic_on && !g_hi ? 0u : (uint32_t)game_feed());
   pthread_mutex_lock(&g_cap_mtx);
   g_cap = open_capture();
   pthread_mutex_unlock(&g_cap_mtx);
@@ -987,6 +994,7 @@ void streamer_status(streamer_status_t *s) {
   if (!g_running || !n) return;
   s->height = (int)g_cfg.height;
   s->res_fallback = g_res_fallback;
+  s->mic_off_hires = g_mic_on && g_hi;
   long t = now_ms() - g_t0;
   s->uptime_s = t > 0 ? t / 1000 : 0;
   s->paused = g_paused;

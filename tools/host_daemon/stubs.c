@@ -6,6 +6,7 @@
 #include "https.h"
 #include "scene_enc.h"
 #include "stream_log.h"
+#include "stream_avcap.h"
 #include "streamer.h"
 #include "twitch_api.h"
 #include "vault.h"
@@ -176,3 +177,14 @@ int streamer_mic_unavailable(void) { return 0; }
 void streamer_set_mic_levels(float a, float b) { (void)a; (void)b; }
 void streamer_set_duck_timing(int a, int h, int r, float v) { (void)a; (void)h; (void)r; (void)v; }
 void streamer_set_noise_removal(int on) { printf("[sim] noise removal %s\n", on ? "on" : "off"); }
+
+/* The 1440p audio probe needs the PS5's capture: on a PC it only cues. */
+int stream_avcap_audio_probe(uint32_t ra, int quiet_ms, int talk_ms, void (*cue)(const char *msg),
+                             const char *dump_dir) {
+  (void)dump_dir;
+  (void)quiet_ms;
+  (void)talk_ms;
+  if (cue) cue("Audio probe: not on a PC");
+  printf("[sim] audio probe for RA %u: no capture on a PC\n", ra);
+  return -1;
+}
