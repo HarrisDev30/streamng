@@ -19,7 +19,7 @@ typedef struct {
   streamer_dest_t out[STREAMER_MAX_OUT];
   int n_out;
   long bitrate_kbps;
-  int height; /* 1080, or 1440 (2560x1440; falls back to 1080 if the PS5 won't capture it) */
+  int height; /* 1080, or 1440 (2560x1440; falls back to 1080 if the PS5 won't capture it); 2160 = capture test */
 } streamer_cfg_t;
 #define STREAMER_MAX_KBPS 20000
 

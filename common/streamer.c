@@ -319,8 +319,8 @@ static stream_avcap_t *open_capture(void) {
       g_cfg = lo;
       g_hi = 0;
       g_res_fallback = 1;
-      slog("[video] the PS5 wouldn't capture 1440p (its video output must be 1440p or 4K at 60 Hz, and some games "
-           "refuse): streaming 1080p\n");
+      slog("[video] the PS5 wouldn't capture %up (its video output must be at least that at 60 Hz, and some games "
+           "refuse): streaming 1080p\n", g_scfg.height);
     }
   }
   return c;
@@ -854,8 +854,10 @@ static void *controller(void *arg) {
   (void)arg;
   pthread_t vt, at;
   g_kbps = g_scfg.bitrate_kbps;
-  int hi = g_scfg.height == 1440;
-  g_cfg = (stream_avcap_cfg_t){hi ? 2560u : 1920u, hi ? 1440u : 1080u, 60, (uint32_t)g_kbps * 1000u, 0};
+  /* 2160 is a capture test for now (settings API only): scenes stay 1080p */
+  int hi = g_scfg.height == 1440, uhd = g_scfg.height == 2160;
+  g_cfg = (stream_avcap_cfg_t){uhd ? 3840u : hi ? 2560u : 1920u, uhd ? 2160u : hi ? 1440u : 1080u, 60,
+                               (uint32_t)g_kbps * 1000u, 0};
   g_hi = hi;
   g_res_fallback = 0;
   char dests[80] = "";
@@ -955,7 +957,7 @@ int streamer_start(const streamer_cfg_t *cfg) {
   if (cfg->n_out < 1 || cfg->n_out > STREAMER_MAX_OUT) return -2;
   g_scfg = *cfg;
   if (g_scfg.bitrate_kbps < 1000 || g_scfg.bitrate_kbps > STREAMER_MAX_KBPS) g_scfg.bitrate_kbps = 6000;
-  if (g_scfg.height != 1440) g_scfg.height = 1080;
+  if (g_scfg.height != 1440 && g_scfg.height != 2160) g_scfg.height = 1080;
   g_running = 1;
   if (thread_start(&g_ctl, controller, NULL, STACK_WORK) != 0) {
     g_running = 0;
@@ -983,7 +985,7 @@ void streamer_status(streamer_status_t *s) {
   for (int i = 0; i < n; i++) stream_out_stats(g_out[i], &st[i]);
   pthread_mutex_unlock(&g_out_mtx);
   if (!g_running || !n) return;
-  s->height = g_hi ? 1440 : 1080;
+  s->height = (int)g_cfg.height;
   s->res_fallback = g_res_fallback;
   long t = now_ms() - g_t0;
   s->uptime_s = t > 0 ? t / 1000 : 0;

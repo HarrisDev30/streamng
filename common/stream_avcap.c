@@ -155,7 +155,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     const int delta = g_av.is_1360 ? 8 : 0;
     /* 3=1280x720, 4=1920x1080, 5=2560x1440 (6=3840x2160), as mapped by
      * ProsperoSunshine's docs/re/avcap2-exports.md */
-    const uint32_t res_code = (cfg->height >= 1440) ? 5u : (cfg->height >= 1080) ? 4u : 3u;
+    const uint32_t res_code = (cfg->height >= 2160) ? 6u : (cfg->height >= 1440) ? 5u : (cfg->height >= 1080) ? 4u : 3u;
     const uint32_t fps_code = (cfg->fps >= 60) ? 1u : 0u;      /* 0=30fps, 1=60fps */
     const uint32_t fps_num  = (cfg->fps >= 60) ? 60u : 30u;
     const uint32_t bitrate  = cfg->bitrate ? cfg->bitrate : 5000000u;

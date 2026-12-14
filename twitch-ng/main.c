@@ -43,9 +43,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.7-faac-nopreview"
+#define VERSION "7.7.1-faac-nopreview"
 #else
-#define VERSION "7.7-faac"
+#define VERSION "7.7.1-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
@@ -165,7 +165,8 @@ static void settings_load(void) {
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "debug_log"))) g_set.debug_log = cJSON_IsTrue(x);
   if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "debug_until"))) g_set.debug_until = (long)x->valuedouble;
-  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "height")) && (x->valuedouble == 1080 || x->valuedouble == 1440))
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "height")) &&
+      (x->valuedouble == 1080 || x->valuedouble == 1440 || x->valuedouble == 2160))
     g_set.height = (int)x->valuedouble;
   cJSON_Delete(j);
 }
@@ -736,7 +737,9 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "bitrate_kbps")) && x->valuedouble >= 1000 &&
         x->valuedouble <= STREAMER_MAX_KBPS)
       g_set.bitrate_kbps = (long)x->valuedouble;
-    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "height")) && (x->valuedouble == 1080 || x->valuedouble == 1440)) {
+    /* 2160: a 4K capture test, through the API only (scenes stay 1080p) */
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "height")) &&
+        (x->valuedouble == 1080 || x->valuedouble == 1440 || x->valuedouble == 2160)) {
       g_set.height = (int)x->valuedouble;
       scenes_set_hires(g_set.height == 1440);
     }
