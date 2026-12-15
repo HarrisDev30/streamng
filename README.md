@@ -57,9 +57,9 @@ encrypted connection. You control it from your phone's browser.
   - **Firmware 4.xx** (experimental, from v7.7.14): the same file detects 4.xx
     and uses the capture request that firmware needs (contributed in
     [issue #1](https://github.com/Tenno6/ps5-twitch-ng/issues/1), based on
-    [ProsperoSunshine issue #75](https://github.com/Darkatek7/ProsperoSunshine/issues/75)). A 4.03 user's own build with this
-    change streamed 1080p; 1440p on 4.xx is untested and falls back to 1080p
-    if the PS5 refuses it.
+    [ProsperoSunshine issue #75](https://github.com/Darkatek7/ProsperoSunshine/issues/75)). Confirmed on 4.03 (original PS5)
+    with v7.7.14: 1080p60 with the mic and ducking. 1440p was refused there,
+    so it falls back to 1080p.
 - For Twitch: an account with **two-factor authentication** turned on (Twitch
   requires it to create the app in step 1 below).
 - For YouTube: a channel with live streaming enabled. The first time, YouTube
@@ -241,8 +241,9 @@ Choose the resolution and bitrate in the Setup tab (frame rate is always
   **3 Mbps** for a weak upload.
 - **1440p** (2560×1440): **15 Mbps** (default), **20 Mbps**, or **10 Mbps**.
   - It needs the PS5's own video output at 1440p or 4K, 60 Hz (Settings →
-    Screen and Video). If the PS5 won't capture 1440p (some games refuse),
-    that stream runs at 1080p and the Stream tab says so.
+    Screen and Video). If the PS5 won't capture 1440p (some games refuse,
+    and so does 120 Hz output), that stream runs at 1080p, at most 8 Mbps,
+    and the Stream tab says so.
   - Scenes follow: the PS5 makes a 1440p version of each scene from its
     picture, so the picture size never changes mid-stream. Scenes saved before
     v7.4 kept no picture; open each once and tap **Save**.

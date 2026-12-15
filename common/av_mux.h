@@ -53,6 +53,7 @@ typedef struct av_mux {
 
 int av_mux_init(av_mux_t *m, flv_sink_fn sink, void *ctx, int width, int height, int fps,
                 uint32_t vbps, uint32_t abps);
+int av_mux_set_metadata(av_mux_t *m, int width, int height, int fps, uint32_t vbps, uint32_t abps);
 void av_mux_free(av_mux_t *m);
 
 /* now_ms: session clock (ms since start). Return <0 when the sink failed. */

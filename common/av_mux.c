@@ -27,6 +27,15 @@ int av_mux_init(av_mux_t *m, flv_sink_fn sink, void *ctx, int width, int height,
   return 0;
 }
 
+/* New stream size/bitrate (1440p fell back to 1080p): a fresh onMetaData,
+ * cached by each output for its next connect and sent in order if connected. */
+int av_mux_set_metadata(av_mux_t *m, int width, int height, int fps, uint32_t vbps, uint32_t abps) {
+  pthread_mutex_lock(&m->mtx);
+  int rc = flv_metadata(&m->flv, width, height, fps, (int)(vbps / 1000), (int)(abps / 1000));
+  pthread_mutex_unlock(&m->mtx);
+  return rc;
+}
+
 void av_mux_free(av_mux_t *m) {
   aac_enc_close(m->aac);
   m->aac = NULL;

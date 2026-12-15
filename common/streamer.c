@@ -322,19 +322,25 @@ static void emit_placeholder(long t) {
  * output is below 1440p (or at 120 Hz), and some games refuse; if 1080p opens
  * then, the whole stream stays 1080p from here (scenes too). Call with
  * g_cap_mtx held. */
+#define FALLBACK_MAX_KBPS 8000u /* 1080p's top rate on the page */
 static stream_avcap_t *open_capture(void) {
   stream_avcap_t *c = stream_avcap_open(&g_cfg);
   if (!c && g_cfg.height > 1080) {
     stream_avcap_cfg_t lo = g_cfg;
     lo.width = 1920;
     lo.height = 1080;
+    /* 1080p never needs more than its own top rate; a 1440p rate at 1080p
+     * only overloads the upload (issue #1: 15 Mbps backed up and dropped) */
+    if (lo.bitrate > FALLBACK_MAX_KBPS * 1000u) lo.bitrate = FALLBACK_MAX_KBPS * 1000u;
     c = stream_avcap_open(&lo);
     if (c) {
       g_cfg = lo;
+      g_kbps = (long)(lo.bitrate / 1000u);
       g_hi = 0;
       g_res_fallback = 1;
+      av_mux_set_metadata(&g_mux, (int)lo.width, (int)lo.height, (int)lo.fps, lo.bitrate, 160000);
       slog("[video] the PS5 wouldn't capture %up (its video output must be at least that at 60 Hz, and some games "
-           "refuse): streaming 1080p\n", g_scfg.height);
+           "refuse): streaming 1080p at %ld kbps\n", g_scfg.height, g_kbps);
     }
   }
   return c;
