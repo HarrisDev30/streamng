@@ -44,9 +44,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.7.8-faac-nopreview"
+#define VERSION "7.7.11-faac-nopreview"
 #else
-#define VERSION "7.7.8-faac"
+#define VERSION "7.7.11-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
@@ -776,6 +776,10 @@ static void handle(const http_req_t *q, http_resp_t *r) {
       g_set.mic_gain_db = x->valuedouble;
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "transitions"))) g_set.transitions = cJSON_IsTrue(x);
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
+    if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "test_hi30"))) { /* test only, not saved */
+      streamer_set_test_hi30(cJSON_IsTrue(x));
+      slog("[debug] 1440p30-on-165 test %s\n", cJSON_IsTrue(x) ? "on" : "off");
+    }
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "audio_swap"))) { /* test only, not saved */
       streamer_set_audio_swap(cJSON_IsTrue(x));
       slog("[debug] audio swap test %s\n", cJSON_IsTrue(x) ? "on" : "off");
@@ -848,6 +852,19 @@ static void handle(const http_req_t *q, http_resp_t *r) {
   } else if (post && !strcmp(q->path, "/api/twitch/logout")) {
     twitch_logout();
     http_reply_json(r, 200, msg_json(1, "logged out"));
+
+  } else if (post && !strcmp(q->path, "/api/debug/raprobe")) {
+    streamer_status_t ss;
+    streamer_status(&ss);
+    if (ss.running) {
+      http_reply_json(r, 409, msg_json(0, "stop the stream first"));
+    } else {
+      cJSON *cl = body ? cJSON_GetObjectItem(body, "claim") : NULL; /* {"claim":182}: hold it ~1.5 s too */
+      uint32_t claim = cJSON_IsNumber(cl) && (cl->valuedouble == 177 || cl->valuedouble == 182) ? (uint32_t)cl->valuedouble : 0;
+      int rc = stream_avcap_ra_probe(claim);
+      log_sync();
+      http_reply_json(r, 200, msg_json(rc == 0, rc == 0 ? "done: see daemon.log" : "the capture library would not load"));
+    }
 
   } else if (post && !strcmp(q->path, "/api/debug/audioprobe")) {
     /* 1440p audio research: which feeds live under profiles 182 and 177 */

@@ -26,6 +26,13 @@ void stream_avcap_close(stream_avcap_t *cap);
 /* Test: above 1080p, open the audio feeds under profile 165 before the 4K
  * profile takes over the video (see stream_avcap_open). */
 void stream_avcap_set_audio_swap(int on);
+/* Test: claim this resource profile for every capture (0 = the usual choice). */
+void stream_avcap_set_ra_override(uint32_t ra);
+
+/* Debug, read-only apart from the usual 165 claim and release: list the
+ * active resource profiles, ask which candidates could run, and log the
+ * kernel log's resource-arbitrator lines around a 165 claim. */
+int stream_avcap_ra_probe(uint32_t claim); /* claim: also hold this profile (e.g. 182) for ~1.5 s, 0 = no */
 
 /* Debug: open a 1440p capture holding resource profile `ra` (177 or 182) and
  * measure every audio feed (purposes 0-7, with and without the profile

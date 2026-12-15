@@ -5,6 +5,8 @@
 
 #include <ps5/kernel.h>
 #include <math.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <time.h>
 #include <stdio.h>
@@ -34,6 +36,8 @@ typedef int (*fn_req_keyframe_t)(uint64_t handle);
 
 typedef int (*fn_ra_slot_t)(uint32_t fid, uint32_t *slot, uint32_t *x);
 typedef int (*fn_ra_change_state_t)(uint32_t fid, const char *state, uint32_t arg3, uint32_t pid);
+typedef int (*fn_ra_list_t)(int32_t out[32]);                        /* fBX+DBOwNis: active ids, -1 = empty */
+typedef int (*fn_ra_is_executable_t)(uint32_t fid, const char *state); /* 3iZXcGeRgJk: 1 = could run */
 
 #define RA_FID_SCREEN_SHARE 165u /* 0xa5: SCE_RESOURCE_ARBITRATOR_FEATURE_ID_SCREEN_SHARE */
 /* Above 1080p, H.264 opens only on the 4K-capable encoder profiles 177/182
@@ -63,6 +67,8 @@ static struct {
     fn_req_keyframe_t  RequestKeyFrame;
     fn_ra_slot_t         ra_slot;
     fn_ra_change_state_t ra_change_state;
+    fn_ra_list_t         ra_list;
+    fn_ra_is_executable_t ra_is_executable;
 } g_av;
 
 struct stream_avcap {
@@ -118,6 +124,8 @@ int stream_avcap_global_init(void) {
     if (h_ra >= 0) {
         g_av.ra_slot         = (fn_ra_slot_t)kernel_dynlib_resolve(me, (uint32_t)h_ra, "rMJnXXj6GIo");
         g_av.ra_change_state = (fn_ra_change_state_t)kernel_dynlib_resolve(me, (uint32_t)h_ra, "CYjfezkWcaE");
+        g_av.ra_list = (fn_ra_list_t)kernel_dynlib_resolve(me, (uint32_t)h_ra, "fBX+DBOwNis");
+        g_av.ra_is_executable = (fn_ra_is_executable_t)kernel_dynlib_resolve(me, (uint32_t)h_ra, "3iZXcGeRgJk");
     }
 
     int h = sceKernelLoadStartModule("/system/common/lib/libSceAvcap2.sprx", 0, NULL, 0, NULL, &res);
@@ -160,6 +168,7 @@ static volatile uint32_t g_audio_profile = 5;
 static volatile uint32_t g_ra_override; /* the audio probe picks 177 or 182 */
 static volatile int g_audio_swap;        /* test: above 1080p, open the audio under 165 first */
 void stream_avcap_set_audio_swap(int on) { g_audio_swap = on ? 1 : 0; }
+void stream_avcap_set_ra_override(uint32_t ra) { g_ra_override = ra; }
 
 stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     if (!g_av.loaded && stream_avcap_global_init() != 0) return NULL;
@@ -749,5 +758,102 @@ int stream_avcap_audio_probe(uint32_t ra, int quiet_ms, int talk_ms, void (*cue)
         return 1;
     }
     stream_avcap_close(c);
+    return 0;
+}
+
+/* ---------------- debug: resource profile probe ---------------- */
+
+static void ra_list_log(const char *when) {
+    if (!g_av.ra_list) {
+        slog("[raprobe] %s: list function not resolved\n", when);
+        return;
+    }
+    int32_t ids[32];
+    for (int i = 0; i < 32; i++) ids[i] = -1;
+    int rc = g_av.ra_list(ids);
+    char line[400];
+    size_t n = (size_t)snprintf(line, sizeof line, "[raprobe] %s: list rc=%#x active:", when, rc);
+    for (int i = 0; i < 32 && n < sizeof line; i++)
+        if (ids[i] >= 0) n += (size_t)snprintf(line + n, sizeof line - n, " %d", ids[i]);
+    slog("%s\n", line);
+}
+
+/* Kernel-log lines from the resource arbitrator (owner, state, budget, priority). */
+static void klog_drain(int fd, int show) {
+    static char acc[8192];
+    static size_t used;
+    char buf[4096];
+    for (;;) {
+        ssize_t n = read(fd, buf, sizeof buf);
+        if (n <= 0) break;
+        for (ssize_t i = 0; i < n; i++) {
+            if (used + 1 < sizeof acc) acc[used++] = buf[i];
+            if (buf[i] == '\n' || used + 1 >= sizeof acc) {
+                acc[used] = 0;
+                if (show && (strstr(acc, "Arbitrator") || strstr(acc, "scanin") || strstr(acc, "Kicking") ||
+                             strstr(acc, "Target id") || strstr(acc, "mode:[")))
+                    slog("[raprobe] klog: %s", acc[used - 1] == '\n' ? acc : strcat(acc, "\n"));
+                used = 0;
+            }
+        }
+    }
+}
+
+int stream_avcap_ra_probe(uint32_t claim) {
+    if (!g_av.loaded && stream_avcap_global_init() != 0) return -1;
+    slog("[raprobe] start (list=%p is_executable=%p change_state=%p)\n", (void *)g_av.ra_list,
+         (void *)g_av.ra_is_executable, (void *)g_av.ra_change_state);
+    ra_list_log("before");
+    static const uint32_t cand[] = {0, 100, 110, 140, 160, 165, 170, 175, 177, 180, 182, 185, 190};
+    if (g_av.ra_is_executable) {
+        char line[400];
+        size_t n = (size_t)snprintf(line, sizeof line, "[raprobe] could run now (1 = yes):");
+        for (size_t i = 0; i < sizeof cand / sizeof cand[0] && n < sizeof line; i++)
+            n += (size_t)snprintf(line + n, sizeof line - n, " %u=%d", cand[i], g_av.ra_is_executable(cand[i], "RUNNING"));
+        slog("%s\n", line);
+    }
+    int fd = open("/dev/klog", O_RDONLY | O_NONBLOCK);
+    if (fd < 0) slog("[raprobe] /dev/klog: can't open (errno %d)\n", errno);
+    else klog_drain(fd, 0); /* old lines */
+    /* the same 165 claim and release every 1080p stream makes */
+    if (g_av.ra_change_state) {
+        int crc = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "RUNNING", 0, (uint32_t)getpid());
+        usleep(700 * 1000);
+        uint32_t slot = 0xffffffffu, x = 0;
+        if (g_av.ra_slot) g_av.ra_slot(RA_FID_SCREEN_SHARE, &slot, &x);
+        slog("[raprobe] 165 RUNNING -> %#x, slot %#x\n", crc, slot);
+        ra_list_log("with 165");
+        if (fd >= 0) klog_drain(fd, 1);
+        int src = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "STOP", 0, (uint32_t)getpid());
+        usleep(700 * 1000);
+        slog("[raprobe] 165 STOP -> %#x\n", src);
+        ra_list_log("after");
+        if (fd >= 0) klog_drain(fd, 1);
+    }
+    /* optional: claim a 4K profile briefly to see what the arbitrator does to the recorder (110) */
+    if (claim && g_av.ra_change_state) {
+        if (fd >= 0) klog_drain(fd, 0);
+        int crc = g_av.ra_change_state(claim, "RUNNING", 0, (uint32_t)getpid());
+        uint32_t slot = 0xffffffffu, x = 0;
+        int waited = 0;
+        for (; waited < 1500; waited += 100) {
+            usleep(100 * 1000);
+            slot = 0xffffffffu;
+            if (g_av.ra_slot) g_av.ra_slot(claim, &slot, &x);
+            if (slot != 0xffffffffu && waited >= 500) break;
+        }
+        slog("[raprobe] %u RUNNING -> %#x, slot %#x after %d ms\n", claim, crc, slot, waited);
+        ra_list_log("with the claim");
+        if (fd >= 0) klog_drain(fd, 1);
+        int src = g_av.ra_change_state(claim, "STOP", 0, (uint32_t)getpid());
+        slog("[raprobe] %u STOP -> %#x\n", claim, src);
+        for (int i = 0; i < 6; i++) { /* 3 s: does the recorder come back? */
+            usleep(500 * 1000);
+            if (fd >= 0) klog_drain(fd, 1);
+        }
+        ra_list_log("3 s after release");
+    }
+    if (fd >= 0) close(fd);
+    slog("[raprobe] done\n");
     return 0;
 }

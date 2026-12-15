@@ -83,8 +83,9 @@ static volatile int g_res_fallback; /* asked for 1440p, the PS5 only gave 1080p 
  * 182) feed 0, the PS5 mix with the mic, goes silent and 5 won't open beside
  * it, so the game comes from purpose 1 and the mic is left out (v7.7.5 probe). */
 static volatile int g_audio_swap; /* test: 1440p keeps the 1080p audio feeds, opened under 165 first */
-static int game_feed(void) { return g_hi && !g_audio_swap ? 1 : 5; }
-static int hi_no_mic(void) { return g_hi && !g_audio_swap; }
+static volatile int g_test_hi30;  /* test: 1440p at 30 fps on profile 165, beside the console recorder */
+static int game_feed(void) { return g_hi && !g_audio_swap && !g_test_hi30 ? 1 : 5; }
+static int hi_no_mic(void) { return g_hi && !g_audio_swap && !g_test_hi30; }
 
 static int want_profile(long t, long retry_at) {
   if (!g_mic_on || g_mic_muted || hi_no_mic()) return game_feed();
@@ -865,8 +866,11 @@ static void *controller(void *arg) {
   g_kbps = g_scfg.bitrate_kbps;
   /* 2160 is a capture test for now (settings API only): scenes stay 1080p */
   int hi = g_scfg.height == 1440, uhd = g_scfg.height == 2160;
-  g_cfg = (stream_avcap_cfg_t){uhd ? 3840u : hi ? 2560u : 1920u, uhd ? 2160u : hi ? 1440u : 1080u, 60,
+  int fps = hi && g_test_hi30 ? 30 : 60;
+  g_cfg = (stream_avcap_cfg_t){uhd ? 3840u : hi ? 2560u : 1920u, uhd ? 2160u : hi ? 1440u : 1080u, (uint32_t)fps,
                                (uint32_t)g_kbps * 1000u, 0};
+  stream_avcap_set_ra_override(hi && g_test_hi30 ? 165u : 0u);
+  if (hi && g_test_hi30) slog("[stream] test: 1440p at 30 fps on profile 165\n");
   g_hi = hi;
   g_res_fallback = 0;
   char dests[80] = "";
@@ -1057,6 +1061,7 @@ void streamer_status(streamer_status_t *s) {
 
 void streamer_set_brb(int on) { g_brb_manual = on ? 1 : 0; }
 void streamer_set_mic(int on) { g_mic_on = on ? 1 : 0; }
+void streamer_set_test_hi30(int on) { g_test_hi30 = on ? 1 : 0; }
 void streamer_set_audio_swap(int on) {
   g_audio_swap = on ? 1 : 0;
   stream_avcap_set_audio_swap(on);

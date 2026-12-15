@@ -189,3 +189,6 @@ int stream_avcap_audio_probe(uint32_t ra, int quiet_ms, int talk_ms, void (*cue)
   return -1;
 }
 void streamer_set_audio_swap(int on) { printf("[sim] audio swap test %s\n", on ? "on" : "off"); }
+int stream_avcap_ra_probe(uint32_t claim) {
+  (void)claim; printf("[sim] resource profile probe: not on a PC\n"); return -1; }
+void streamer_set_test_hi30(int on) { printf("[sim] 1440p30 test %s\n", on ? "on" : "off"); }
