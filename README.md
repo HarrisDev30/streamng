@@ -240,8 +240,13 @@ Choose the resolution and bitrate in the Setup tab (frame rate is always
   - Scenes follow: the PS5 makes a 1440p version of each scene from its
     picture, so the picture size never changes mid-stream. Scenes saved before
     v7.4 kept no picture; open each once and tap **Save**.
-  - YouTube shows 1440p fully. Twitch may show a plain (single-quality)
-    1440p stream at 1080p; check how yours looks.
+  - Your mic, ducking, noise removal and scenes work the same as at 1080p,
+    and the PS5 keeps its own background recording running.
+  - Twitch and YouTube both carry 1440p (tested: Twitch plays it as the
+    Source quality, YouTube offers 1440p in its quality menu). YouTube can
+    show "Preparing stream" for a few minutes before a 1440p stream plays.
+  - Each service gets the full bitrate, so streaming to both at 15 Mbps needs
+    over 30 Mbps of upload.
 
 ### Preview
 
