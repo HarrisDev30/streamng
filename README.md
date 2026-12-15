@@ -240,10 +240,16 @@ Choose the resolution and bitrate in the Setup tab (frame rate is always
 - **1080p** (default): **6 Mbps** (default), **8 Mbps**, **4.5 Mbps**, or
   **3 Mbps** for a weak upload.
 - **1440p** (2560×1440): **15 Mbps** (default), **20 Mbps**, or **10 Mbps**.
-  - It needs the PS5's own video output at 1440p or 4K, 60 Hz (Settings →
-    Screen and Video). If the PS5 won't capture 1440p (some games refuse,
-    and so does 120 Hz output), that stream runs at 1080p, at most 8 Mbps,
-    and the Stream tab says so.
+  - It needs the PS5's own video output at 1440p or 4K (Settings → Screen and
+    Video; check Current Video Output Information while the game runs).
+  - At 120 Hz (a 120 Hz game mode, or a 40 fps patch with forced 120 Hz) the
+    output must be 4K 120 Hz. Tested on a PS5 Pro: 1440p streams fine at
+    4K 120 Hz, and the game's 40 fps comes through. If the output drops to
+    1080p 120 Hz, which an older HDMI cable can cause, 1440p can't be
+    captured; use the Ultra High Speed HDMI cable that came with the PS5. A
+    base PS5 may not capture 1440p at 120 Hz at all.
+  - If the PS5 won't capture 1440p (some games refuse), that stream runs at
+    1080p, at most 8 Mbps, and the Stream tab says so.
   - Scenes follow: the PS5 makes a 1440p version of each scene from its
     picture, so the picture size never changes mid-stream. Scenes saved before
     v7.4 kept no picture; open each once and tap **Save**.

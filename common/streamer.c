@@ -319,7 +319,7 @@ static void emit_placeholder(long t) {
  * the audio thread holds while reading; gives up after 500 ms so the
  * placeholder never stalls. */
 /* Open capture at the stream's size. At 1440p the PS5 refuses when its own
- * output is below 1440p (or at 120 Hz), and some games refuse; if 1080p opens
+ * output is below 1440p (at 120 Hz often 1080p; 4K120 works on a Pro), and some games refuse; if 1080p opens
  * then, the whole stream stays 1080p from here (scenes too). Call with
  * g_cap_mtx held. */
 #define FALLBACK_MAX_KBPS 8000u /* 1080p's top rate on the page */
@@ -339,8 +339,8 @@ static stream_avcap_t *open_capture(void) {
       g_hi = 0;
       g_res_fallback = 1;
       av_mux_set_metadata(&g_mux, (int)lo.width, (int)lo.height, (int)lo.fps, lo.bitrate, 160000);
-      slog("[video] the PS5 wouldn't capture %up (its video output must be at least that at 60 Hz, and some games "
-           "refuse): streaming 1080p at %ld kbps\n", g_scfg.height, g_kbps);
+      slog("[video] the PS5 wouldn't capture %up (its video output must be at least that, also at 120 Hz, and some "
+           "games refuse): streaming 1080p at %ld kbps\n", g_scfg.height, g_kbps);
     }
   }
   return c;

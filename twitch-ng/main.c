@@ -777,7 +777,8 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "transitions"))) g_set.transitions = cJSON_IsTrue(x);
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
     if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "hi_profile")) && /* test only, not saved */
-        (x->valuedouble == 11 || x->valuedouble == 182 || x->valuedouble == 177 || x->valuedouble == 10)) {
+        (x->valuedouble == 11 || x->valuedouble == 182 || x->valuedouble == 177 || x->valuedouble == 10 ||
+         x->valuedouble == 165)) { /* 165 refuses 1440p: forces the 1080p fallback for tests */
       stream_avcap_set_hi_profile((uint32_t)x->valuedouble);
       slog("[debug] 1440p resource profile %d\n", (int)x->valuedouble);
     }
