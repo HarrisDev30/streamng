@@ -189,6 +189,7 @@ int stream_avcap_audio_probe(uint32_t ra, int quiet_ms, int talk_ms, void (*cue)
   return -1;
 }
 void streamer_set_audio_swap(int on) { printf("[sim] audio swap test %s\n", on ? "on" : "off"); }
-int stream_avcap_ra_probe(uint32_t claim) {
-  (void)claim; printf("[sim] resource profile probe: not on a PC\n"); return -1; }
+int stream_avcap_ra_probe(const uint32_t *claims, int nclaims, int watch_s) {
+  for (int i = 0; i < nclaims; i++) printf("[sim] probe would claim %u\n", claims[i]);
+  if (watch_s) printf("[sim] probe would watch %d s\n", watch_s); printf("[sim] resource profile probe: not on a PC\n"); return -1; }
 void streamer_set_test_hi30(int on) { printf("[sim] 1440p30 test %s\n", on ? "on" : "off"); }

@@ -799,7 +799,7 @@ static void klog_drain(int fd, int show) {
     }
 }
 
-int stream_avcap_ra_probe(uint32_t claim) {
+int stream_avcap_ra_probe(const uint32_t *claims, int nclaims, int watch_s) {
     if (!g_av.loaded && stream_avcap_global_init() != 0) return -1;
     slog("[raprobe] start (list=%p is_executable=%p change_state=%p)\n", (void *)g_av.ra_list,
          (void *)g_av.ra_is_executable, (void *)g_av.ra_change_state);
@@ -830,8 +830,10 @@ int stream_avcap_ra_probe(uint32_t claim) {
         ra_list_log("after");
         if (fd >= 0) klog_drain(fd, 1);
     }
-    /* optional: claim a 4K profile briefly to see what the arbitrator does to the recorder (110) */
-    if (claim && g_av.ra_change_state) {
+    /* optional: claim each profile briefly to see its budget and what the arbitrator does to the recorder (110) */
+    for (int ci = 0; ci < nclaims && g_av.ra_change_state; ci++) {
+        uint32_t claim = claims[ci];
+        if (ci) usleep(1000 * 1000); /* let the recorder settle between claims */
         if (fd >= 0) klog_drain(fd, 0);
         int crc = g_av.ra_change_state(claim, "RUNNING", 0, (uint32_t)getpid());
         uint32_t slot = 0xffffffffu, x = 0;
@@ -852,6 +854,16 @@ int stream_avcap_ra_probe(uint32_t claim) {
             if (fd >= 0) klog_drain(fd, 1);
         }
         ra_list_log("3 s after release");
+    }
+    /* optional: only read the log for a while (e.g. while the PS5 starts its own 4K recording) */
+    if (watch_s > 0) {
+        slog("[raprobe] watching the resource log for %d s\n", watch_s);
+        if (fd >= 0) klog_drain(fd, 0);
+        for (int i = 0; i < watch_s * 2; i++) {
+            usleep(500 * 1000);
+            if (fd >= 0) klog_drain(fd, 1);
+            if (i % 10 == 9) ra_list_log("watch");
+        }
     }
     if (fd >= 0) close(fd);
     slog("[raprobe] done\n");

@@ -44,9 +44,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.7.11-faac-nopreview"
+#define VERSION "7.7.12-faac-nopreview"
 #else
-#define VERSION "7.7.11-faac"
+#define VERSION "7.7.12-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
@@ -859,9 +859,28 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     if (ss.running) {
       http_reply_json(r, 409, msg_json(0, "stop the stream first"));
     } else {
-      cJSON *cl = body ? cJSON_GetObjectItem(body, "claim") : NULL; /* {"claim":182}: hold it ~1.5 s too */
-      uint32_t claim = cJSON_IsNumber(cl) && (cl->valuedouble == 177 || cl->valuedouble == 182) ? (uint32_t)cl->valuedouble : 0;
-      int rc = stream_avcap_ra_probe(claim);
+      /* {"claim":182} or {"claims":[11,10,14]}: hold each ~1.5 s in turn; {"watch":30}: then only read
+       * the resource log for 30 s. Only profiles seen in other projects' captures are allowed. */
+      static const int ok_ids[] = {10, 11, 14, 175, 177, 180, 182, 185};
+      uint32_t claims[8];
+      int nclaims = 0;
+      cJSON *cl = body ? cJSON_GetObjectItem(body, "claim") : NULL, *cls = body ? cJSON_GetObjectItem(body, "claims") : NULL, *it;
+      cJSON *one_item = cJSON_IsNumber(cl) ? cl : NULL;
+      for (int pass = 0; pass < 2; pass++) {
+        cJSON *arr = pass == 0 ? NULL : cls;
+        if (pass == 0 && one_item) {
+          for (size_t k = 0; k < sizeof ok_ids / sizeof ok_ids[0]; k++)
+            if (one_item->valuedouble == ok_ids[k] && nclaims < 8) claims[nclaims++] = (uint32_t)ok_ids[k];
+        }
+        if (cJSON_IsArray(arr)) cJSON_ArrayForEach(it, arr) {
+            if (!cJSON_IsNumber(it)) continue;
+            for (size_t k = 0; k < sizeof ok_ids / sizeof ok_ids[0]; k++)
+              if (it->valuedouble == ok_ids[k] && nclaims < 8) claims[nclaims++] = (uint32_t)ok_ids[k];
+          }
+      }
+      cJSON *w = body ? cJSON_GetObjectItem(body, "watch") : NULL;
+      int watch = cJSON_IsNumber(w) && w->valuedouble > 0 && w->valuedouble <= 120 ? (int)w->valuedouble : 0;
+      int rc = stream_avcap_ra_probe(claims, nclaims, watch);
       log_sync();
       http_reply_json(r, 200, msg_json(rc == 0, rc == 0 ? "done: see daemon.log" : "the capture library would not load"));
     }

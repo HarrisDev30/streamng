@@ -32,7 +32,9 @@ void stream_avcap_set_ra_override(uint32_t ra);
 /* Debug, read-only apart from the usual 165 claim and release: list the
  * active resource profiles, ask which candidates could run, and log the
  * kernel log's resource-arbitrator lines around a 165 claim. */
-int stream_avcap_ra_probe(uint32_t claim); /* claim: also hold this profile (e.g. 182) for ~1.5 s, 0 = no */
+/* claims: also hold each of these profiles for ~1.5 s in turn (n may be 0);
+ * watch_s: then only read the resource log for that many seconds (0 = no). */
+int stream_avcap_ra_probe(const uint32_t *claims, int nclaims, int watch_s);
 
 /* Debug: open a 1440p capture holding resource profile `ra` (177 or 182) and
  * measure every audio feed (purposes 0-7, with and without the profile
