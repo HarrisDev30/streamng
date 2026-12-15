@@ -84,8 +84,12 @@ static volatile int g_res_fallback; /* asked for 1440p, the PS5 only gave 1080p 
  * it, so the game comes from purpose 1 and the mic is left out (v7.7.5 probe). */
 static volatile int g_audio_swap; /* test: 1440p keeps the 1080p audio feeds, opened under 165 first */
 static volatile int g_test_hi30;  /* test: 1440p at 30 fps on profile 165, beside the console recorder */
-static int game_feed(void) { return g_hi && !g_audio_swap && !g_test_hi30 ? 1 : 5; }
-static int hi_no_mic(void) { return g_hi && !g_audio_swap && !g_test_hi30; }
+static int hi_no_mic(void);
+static int game_feed(void) { return hi_no_mic() ? 1 : 5; }
+/* Only the 4K-slot profiles stop the console recorder, whose mix carries the mic. */
+static int hi_no_mic(void) {
+  return g_hi && !g_audio_swap && !g_test_hi30 && stream_avcap_hi_profile() != 11u;
+}
 
 static int want_profile(long t, long retry_at) {
   if (!g_mic_on || g_mic_muted || hi_no_mic()) return game_feed();

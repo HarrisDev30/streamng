@@ -464,7 +464,7 @@ async function refresh(){
   $('#acct').innerHTML=tw.logged_in?('Logged in as <b>'+esc(tw.display_name||tw.login)+'</b>'):(tw.client_id_set?'Client ID saved. Log in below.':'Not connected.');
   $('#clientbox').style.display=tw.logged_in?'none':'block';$('#loginbox').style.display=(!tw.logged_in&&tw.client_id_set)?'block':'none';$('#logout').style.display=tw.logged_in?'inline-block':'none';
   if(!document.activeElement||!['res','bitrate','ingest','ytingest'].includes(document.activeElement.id)){$('#res').value=String(se.height||1080);fillRates(se.height||1080,se.bitrate_kbps);$('#ingest').value=se.ingest;$('#ytingest').value=se.yt_ingest}
-  $('#reshelp').textContent=(se.height||1080)==1440?'1440p needs the PS5 at 4K or 1440p output, 60 Hz (not 120 Hz). While it streams, the PS5 pauses its own gameplay recording (it shows a "blocked scene" notice), and the stream carries the game\'s sound but not your mic yet. If the PS5 won\'t capture 1440p, that stream runs at 1080p (with your mic) and the Stream tab says so.'+(se.twitch_on?' Twitch may show a plain 1440p stream at 1080p: check how yours looks.':''):'';
+  $('#reshelp').textContent=(se.height||1080)==1440?'1440p needs the PS5 at 4K or 1440p output, 60 Hz (not 120 Hz). If the PS5 won\'t capture 1440p, that stream runs at 1080p and the Stream tab says so.'+(se.twitch_on?' Twitch may show a plain 1440p stream at 1080p: check how yours looks.':''):'';
   if(document.activeElement!==$('#sdns'))$('#sdns').value=se.stream_dns||'';
   $('#testmode').checked=se.test_mode;$('#autocat').checked=se.auto_category;$('#trans').checked=se.transitions!==false;
   renderScenes();

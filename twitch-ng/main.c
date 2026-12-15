@@ -44,9 +44,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.7.12-faac-nopreview"
+#define VERSION "7.7.13-faac-nopreview"
 #else
-#define VERSION "7.7.12-faac"
+#define VERSION "7.7.13-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */
@@ -776,6 +776,11 @@ static void handle(const http_req_t *q, http_resp_t *r) {
       g_set.mic_gain_db = x->valuedouble;
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "transitions"))) g_set.transitions = cJSON_IsTrue(x);
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "noise_removal"))) g_set.noise_removal = cJSON_IsTrue(x);
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "hi_profile")) && /* test only, not saved */
+        (x->valuedouble == 11 || x->valuedouble == 182 || x->valuedouble == 177 || x->valuedouble == 10)) {
+      stream_avcap_set_hi_profile((uint32_t)x->valuedouble);
+      slog("[debug] 1440p resource profile %d\n", (int)x->valuedouble);
+    }
     if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "test_hi30"))) { /* test only, not saved */
       streamer_set_test_hi30(cJSON_IsTrue(x));
       slog("[debug] 1440p30-on-165 test %s\n", cJSON_IsTrue(x) ? "on" : "off");

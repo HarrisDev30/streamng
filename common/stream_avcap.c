@@ -45,6 +45,15 @@ typedef int (*fn_ra_is_executable_t)(uint32_t fid, const char *state); /* 3iZXcG
  * ProsperoSunshine docs/re/avcap2-exports.md#L335-L339. The capture mode
  * (purpose 5, ShareScreen) and its encoder preset stay the same. */
 #define RA_FID_4K 182u
+/* 1440p beside the console's background recorder (profile 110): profile 11
+ * (vcn 40, scan-in 1440P, prio 2) gets the third scan-in slot in the normal
+ * "1440P" mode, so the recorder keeps running and its mix (with the mic)
+ * stays alive. 182/177/10 need the single-slot "4K" mode and stop the
+ * recorder. Found with the v7.7.12 probe; PlayBridge uses 11 for 1440p. */
+#define RA_FID_1440 11u
+static volatile uint32_t g_hi_profile = RA_FID_1440; /* test setting "hi_profile" can pick 182/177/10 */
+void stream_avcap_set_hi_profile(uint32_t ra) { g_hi_profile = ra ? ra : RA_FID_1440; }
+uint32_t stream_avcap_hi_profile(void) { return g_hi_profile; }
 
 static struct {
     int loaded;
@@ -201,7 +210,10 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
 
     /* One profile per capture: 165 up to 1080p, 182 above (only that one:
      * holding 165 as well may keep 182 from being granted). */
-    const uint32_t ra = g_ra_override ? g_ra_override : res_code >= 5 ? RA_FID_4K : RA_FID_SCREEN_SHARE;
+    const uint32_t ra = g_ra_override ? g_ra_override
+                        : res_code >= 6 ? RA_FID_4K
+                        : res_code == 5 ? g_hi_profile
+                                        : RA_FID_SCREEN_SHARE;
     /* Swap test: with 182 held, the PS5's mix with the mic (purpose 0) is
      * silent. Open the audio feeds under 165 as at 1080p, release 165, then
      * claim 182 for the video, and see if the open handles keep delivering. */
@@ -246,7 +258,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     /* Above 1080p, once 182 is granted, also claim 165: the audio feeds (the
      * game-only one the mic mixer subtracts) may need it. Claimed first, 165
      * kept 182 from ever being granted (v7.7.2). */
-    if (ra != RA_FID_SCREEN_SHARE && g_av.ra_change_state) {
+    if ((ra == RA_FID_4K || ra == 177u) && g_av.ra_change_state) { /* v7.7.4 test path; 165 never got a slot */
         int crc = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "RUNNING", 0, (uint32_t)getpid());
         if (crc >= 0) c->ra_extra = RA_FID_SCREEN_SHARE;
         uint32_t slot = 0xffffffffu, x = 0;

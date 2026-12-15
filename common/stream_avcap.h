@@ -28,6 +28,10 @@ void stream_avcap_close(stream_avcap_t *cap);
 void stream_avcap_set_audio_swap(int on);
 /* Test: claim this resource profile for every capture (0 = the usual choice). */
 void stream_avcap_set_ra_override(uint32_t ra);
+/* The resource profile for 1440p: 11 (default, beside the console recorder)
+ * or, for tests, 182/177/10 (they stop the recorder and its mic mix). */
+void stream_avcap_set_hi_profile(uint32_t ra);
+uint32_t stream_avcap_hi_profile(void);
 
 /* Debug, read-only apart from the usual 165 claim and release: list the
  * active resource profiles, ask which candidates could run, and log the
