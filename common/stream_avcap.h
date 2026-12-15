@@ -32,6 +32,9 @@ void stream_avcap_set_ra_override(uint32_t ra);
  * or, for tests, 182/177/10 (they stop the recorder and its mic mix). */
 void stream_avcap_set_hi_profile(uint32_t ra);
 uint32_t stream_avcap_hi_profile(void);
+/* Firmware 4.x (4.00-4.51) uses its own capture request; 1 once
+ * stream_avcap_global_init() ran on such a console. */
+int stream_avcap_is_legacy4(void);
 
 /* Debug, read-only apart from the usual 165 claim and release: list the
  * active resource profiles, ask which candidates could run, and log the

@@ -54,6 +54,12 @@ encrypted connection. You control it from your phone's browser.
 - A jailbroken PS5 that can load ELF payloads (for example with an ELF loader,
   Payload Manager, or an autoloader). Tested on firmware **13.60**; other
   versions may work but are untested.
+  - **Firmware 4.xx** (experimental, from v7.7.14): the same file detects 4.xx
+    and uses the capture request that firmware needs (contributed in
+    [issue #1](https://github.com/Tenno6/ps5-twitch-ng/issues/1), based on
+    [ProsperoSunshine issue #75](https://github.com/Darkatek7/ProsperoSunshine/issues/75)). A 4.03 user's own build with this
+    change streamed 1080p; 1440p on 4.xx is untested and falls back to 1080p
+    if the PS5 refuses it.
 - For Twitch: an account with **two-factor authentication** turned on (Twitch
   requires it to create the app in step 1 below).
 - For YouTube: a channel with live streaming enabled. The first time, YouTube

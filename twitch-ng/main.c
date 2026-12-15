@@ -44,9 +44,9 @@
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
 #define PORT 8098
 #ifdef NO_PREVIEW
-#define VERSION "7.7.13-faac-nopreview"
+#define VERSION "7.7.14-faac-nopreview"
 #else
-#define VERSION "7.7.13-faac"
+#define VERSION "7.7.14-faac"
 #endif
 #define ISSUES_URL "https://github.com/Tenno6/ps5-twitch-ng/issues/new?template=bug_report.yml" /* where the page sends bug reports ("" hides the link) */
 #define DEBUG_FOR_S (3L * 86400) /* detailed logging turns itself off after 3 days */

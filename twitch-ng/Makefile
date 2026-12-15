@@ -24,7 +24,7 @@ CFLAGS := -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -Wno-
           -I$(COMMON) -I$(CJSON) -I$(PREFIX)/include -I$(GEN) -I. -I$(RNN)/include $(VARIANT_CFLAGS) \
           -DRNNOISE_MODEL='"$(abspath $(RNN_MODEL)/rnnoise_small.bin)"'
 LDLIBS := $(PREFIX)/lib/libfaac.a -lpthread -lkernel_sys -lSceSystemService
-SRCS := main.c $(COMMON)/streamer.c $(COMMON)/stream_avcap.c $(COMMON)/log.c $(COMMON)/av_mux.c \
+SRCS := main.c $(COMMON)/streamer.c $(COMMON)/stream_avcap.c $(COMMON)/avcap_legacy4.c $(COMMON)/log.c $(COMMON)/av_mux.c \
         $(COMMON)/flv.c $(COMMON)/rtmp.c $(COMMON)/tls.c $(COMMON)/stream_out.c $(COMMON)/aac_enc.c \
         $(COMMON)/vault.c $(COMMON)/https.c $(COMMON)/http_server.c $(COMMON)/twitch_api.c \
         $(COMMON)/game_detect.c $(COMMON)/focus.c $(COMMON)/net_resolve.c $(COMMON)/mic_mix.c $(CJSON)/cJSON.c \

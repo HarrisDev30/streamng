@@ -2,6 +2,7 @@
  * LICENSE.ps5-discord-ng). Changes: Opus encoder removed; raw PCM read added. */
 #include "stream_avcap.h"
 #include "stream_log.h"
+#include "avcap_legacy4.h"
 
 #include <ps5/kernel.h>
 #include <math.h>
@@ -54,10 +55,17 @@ typedef int (*fn_ra_is_executable_t)(uint32_t fid, const char *state); /* 3iZXcG
 static volatile uint32_t g_hi_profile = RA_FID_1440; /* test setting "hi_profile" can pick 182/177/10 */
 void stream_avcap_set_hi_profile(uint32_t ra) { g_hi_profile = ra ? ra : RA_FID_1440; }
 uint32_t stream_avcap_hi_profile(void) { return g_hi_profile; }
+/* Firmware 4.x: the capture runs as Remote Play (purpose 2) on resource 180,
+ * with a different, 0x230-byte OpenVideo request and no encoder memory step.
+ * Contributed for 4.03 in GitHub issue #1 (rediskoolaid-collab); the request
+ * layout is from PBS-Payload's 4.03 offset profile as documented in
+ * ProsperoSunshine issue #75 (both GPL-3.0; offsets and constants only). */
+#define RA_FID_LEGACY4 180u /* LEGACY4_PURPOSE (2) is in avcap_legacy4.h */
 
 static struct {
     int loaded;
     int is_1360;
+    int is_legacy4; /* firmware 4.00-4.51 */
     fn_init_t          Initialize;
     fn_term_t          Terminate;
     fn_get_support_t   GetSupportInformation;
@@ -122,7 +130,8 @@ int stream_avcap_global_init(void) {
     uint32_t fw_raw = kernel_get_fw_version();
     uint32_t fw_hi = (fw_raw >> 16) & 0xffff;
     g_av.is_1360 = (fw_hi >= 0x1340);
-    slog("[avcap] fw=%#x is_1360=%d pid=%d\n", fw_raw, g_av.is_1360, (int)getpid());
+    g_av.is_legacy4 = (fw_raw >= 0x04000000u && fw_raw < 0x05000000u);
+    slog("[avcap] fw=%#x is_1360=%d legacy4=%d pid=%d\n", fw_raw, g_av.is_1360, g_av.is_legacy4, (int)getpid());
 
     int res = 0;
     pid_t me = getpid();
@@ -171,6 +180,8 @@ int stream_avcap_global_init(void) {
     return 0;
 }
 
+int stream_avcap_is_legacy4(void) { return g_av.is_legacy4; }
+
 static int open_audio(stream_avcap_t *c);
 static int open_audio_handle(uint32_t profile, uint64_t *out);
 static volatile uint32_t g_audio_profile = 5;
@@ -189,7 +200,11 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     const int delta = g_av.is_1360 ? 8 : 0;
     /* 3=1280x720, 4=1920x1080, 5=2560x1440 (6=3840x2160), as mapped by
      * ProsperoSunshine's docs/re/avcap2-exports.md */
-    const uint32_t res_code = (cfg->height >= 2160) ? 6u : (cfg->height >= 1440) ? 5u : (cfg->height >= 1080) ? 4u : 3u;
+    /* 4.x: 1440p at most (no 4K path there; 1440p itself is untested on 4.x) */
+    const uint32_t res_code = (cfg->height >= 2160 && !g_av.is_legacy4) ? 6u
+                              : (cfg->height >= 1440)                   ? 5u
+                              : (cfg->height >= 1080)                   ? 4u
+                                                                        : 3u;
     const uint32_t fps_code = (cfg->fps >= 60) ? 1u : 0u;      /* 0=30fps, 1=60fps */
     const uint32_t fps_num  = (cfg->fps >= 60) ? 60u : 30u;
     const uint32_t bitrate  = cfg->bitrate ? cfg->bitrate : 5000000u;
@@ -211,6 +226,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     /* One profile per capture: 165 up to 1080p, 182 above (only that one:
      * holding 165 as well may keep 182 from being granted). */
     const uint32_t ra = g_ra_override ? g_ra_override
+                        : g_av.is_legacy4 ? RA_FID_LEGACY4
                         : res_code >= 6 ? RA_FID_4K
                         : res_code == 5 ? g_hi_profile
                                         : RA_FID_SCREEN_SHARE;
@@ -218,7 +234,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
      * silent. Open the audio feeds under 165 as at 1080p, release 165, then
      * claim 182 for the video, and see if the open handles keep delivering. */
     int audio_early = 0;
-    if (ra != RA_FID_SCREEN_SHARE && g_audio_swap && g_av.ra_change_state) {
+    if (ra != RA_FID_SCREEN_SHARE && !g_av.is_legacy4 && g_audio_swap && g_av.ra_change_state) {
         int crc = g_av.ra_change_state(RA_FID_SCREEN_SHARE, "RUNNING", 0, (uint32_t)getpid());
         uint32_t slot = 0xffffffffu, x = 0;
         if (g_av.ra_slot) g_av.ra_slot(RA_FID_SCREEN_SHARE, &slot, &x);
@@ -246,7 +262,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     if (g_av.ra_slot) {
         /* 165 gets its slot at once; 182 may take a moment: wait up to 6 s for it */
         uint32_t slot = 0xffffffffu, x = 0;
-        int srs = 0, tries = 0, max_tries = ra == RA_FID_SCREEN_SHARE ? 1 : 30;
+        int srs = 0, tries = 0, max_tries = (ra == RA_FID_SCREEN_SHARE || g_av.is_legacy4) ? 1 : 30;
         for (; tries < max_tries; tries++) {
             slot = 0xffffffffu;
             srs = g_av.ra_slot(ra, &slot, &x);
@@ -270,7 +286,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     uint8_t nreq[0x28] = {0}, nout[0x1a8] = {0};
     put64(nreq + 0x00, 0x28);
     put32(nreq + 0x08, 0);
-    put32(nreq + 0x0c, 5); /* profile 5 = ShareScreen */
+    put32(nreq + 0x0c, g_av.is_legacy4 ? LEGACY4_PURPOSE : 5u); /* 5 = ShareScreen, 2 = Remote Play (4.x) */
     put32(nreq + 0x10, res_code);
     put32(nreq + 0x14, fps_code);
     put32(nreq + 0x1c, 0); /* codec 0 = H.264 */
@@ -288,6 +304,15 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
             c->pps_len = (size_t)pl;
         }
         slog("[avcap] SPS=%zu B PPS=%zu B\n", c->sps_len, c->pps_len);
+    }
+
+    uint8_t blk[0x300];
+    memset(blk, 0, sizeof(blk));
+    if (g_av.is_legacy4) { /* 4.x: its own request, and no encoder memory to allocate */
+        avcap_legacy4_request(blk, res_code, fps_code, fps_num, bitrate, vout_mode, ra);
+        slog("[avcap] 4.x request (0x230 bytes, purpose %u, resource %u, %ux%u)\n", LEGACY4_PURPOSE, ra,
+             res_code >= 5u ? 2560u : res_code == 4u ? 1920u : 1280u, res_code >= 5u ? 1440u : res_code == 4u ? 1080u : 720u);
+        goto open_video;
     }
 
     /* Query & allocate encoder memory */
@@ -326,9 +351,7 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     }
     c->have_enc_mem = 1;
 
-    /* OpenVideo */
-    uint8_t blk[0x300];
-    memset(blk, 0, sizeof(blk));
+    /* OpenVideo request (every firmware but 4.x) */
     put64(blk + 0x000, (uint64_t)(0x2e0 + delta));
     put64(blk + 0x008, 0x28);
     put32(blk + 0x010, 0);
@@ -368,9 +391,10 @@ stream_avcap_t *stream_avcap_open(const stream_avcap_cfg_t *cfg) {
     put32(blk + 0x2a4 + delta, (vout_mode & 1) ? 5 : ((vout_mode & 2) ? 7 : 1));
     blk[0x2b4 + delta] = 1;
 
+open_video:
     rc = g_av.OpenVideo(&c->vh, blk, 0);
     /* a freshly claimed profile may not be granted yet: 0x81950008 = not active */
-    for (int i = 0; rc == (int)0x81950008 && ra != RA_FID_SCREEN_SHARE && i < 10; i++) {
+    for (int i = 0; rc == (int)0x81950008 && ra != RA_FID_SCREEN_SHARE && !g_av.is_legacy4 && i < 10; i++) {
         usleep(200 * 1000);
         rc = g_av.OpenVideo(&c->vh, blk, 0);
     }
