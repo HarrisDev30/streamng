@@ -38,6 +38,10 @@ typedef struct {
 
 void stream_out_stats(stream_out_t *so, stream_out_stats_t *st);
 
+/* Set the send-queue threshold (ms) above which video is dropped to the next
+ * keyframe. Default 1000 ms; lower values (e.g. 400 ms) reduce stream latency. */
+void stream_out_set_congested_ms(int ms);
+
 /* Stop the sender, close the connection, free everything. */
 void stream_out_stop(stream_out_t *so);
 

@@ -43,6 +43,9 @@ void mic_mix_reset(mic_mix_t *m); /* after a reopen or a gap */
 /* duck_db <= 0 (0 = no ducking), mic_gain_db, muted: game only, no ducking. */
 void mic_mix_set(mic_mix_t *m, float duck_db, float mic_gain_db, int muted);
 
+/* Overall game audio gain in dB (-30 to +6, default 0). */
+void mic_mix_set_game_gain(mic_mix_t *m, float game_gain_db);
+
 /* Game off: only the mic is heard (for a scene that hides the game). Fades
  * over about 50 ms. With the mic muted or the feeds not separated, silence. */
 void mic_mix_set_game_off(mic_mix_t *m, int off);

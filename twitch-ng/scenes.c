@@ -464,7 +464,7 @@ static void part(const http_req_t *q, http_resp_t *r) {
     http_reply_json(r, 400, msg(0, "bad upload"));
     return;
   }
-  size_t max = !strcmp(kind, "yuv") ? YUV_BYTES : !strcmp(kind, "bg") ? BG_MAX : !strcmp(kind, "thumb") ? THUMB_MAX : 0;
+  size_t max = !strcmp(kind, "yuv") ? YUV_BYTES : !strcmp(kind, "scn") ? CLIP_MAX : !strcmp(kind, "bg") ? BG_MAX : !strcmp(kind, "thumb") ? THUMB_MAX : 0;
   long off = strtol(offs, NULL, 10);
   if (!max || off < 0 || (size_t)off + q->body_len > max || !q->body_len) {
     http_reply_json(r, 400, msg(0, "bad upload part"));
@@ -503,9 +503,10 @@ static void save(cJSON *b, http_resp_t *r) {
   x = cJSON_GetObjectItem(b, "bg");
   const char *bg = cJSON_IsString(x) ? x->valuestring : "keep";
 
-  char pyuv[260], pscn[260], pthumb[260], pthumbp[260], pbg[260], pbgp[260], pjson[260];
+  char pyuv[260], pscn[260], pscnp[260], pthumb[260], pthumbp[260], pbg[260], pbgp[260], pjson[260];
   path_of(pyuv, sizeof pyuv, id, ".yuv.part");
   path_of(pscn, sizeof pscn, id, ".scn");
+  path_of(pscnp, sizeof pscnp, id, ".scn.part");
   path_of(pthumb, sizeof pthumb, id, ".jpg");
   path_of(pthumbp, sizeof pthumbp, id, ".thumb.part");
   path_of(pbg, sizeof pbg, id, ".bg.jpg");
@@ -521,8 +522,36 @@ static void save(cJSON *b, http_resp_t *r) {
   }
   cJSON_Delete(old);
 
-  /* a new picture: encode it */
-  if (file_size(pyuv) == (long)YUV_BYTES) {
+  /* a pre-encoded video/GIF clip (.scn.part) or a new still picture (.yuv.part) */
+  if (exists(pscnp)) {
+    scene_clip_t c;
+    int ok = scene_clip_load(&c, pscnp, CLIP_MAX) == 0 && c.frames >= 1;
+    if (ok) {
+      key_kb = c.key_bytes / 1024.0;
+      qp = 24;
+      slog("[scenes] %s video clip uploaded: %d frames, keyframe %.0f KB, %zu bytes\n", id, c.frames, key_kb, c.size);
+      scene_clip_free(&c);
+    }
+    if (!ok || rename(pscnp, pscn) != 0) {
+      unlink(pscnp);
+      unlink(pyuv);
+      http_reply_json(r, 400, msg(0, "invalid video clip"));
+      return;
+    }
+    if (file_size(pyuv) == (long)YUV_BYTES) {
+      char psrc[260], pin[260];
+      path_of(psrc, sizeof psrc, id, ".yuv");
+      if (rename(pyuv, psrc) != 0) unlink(pyuv);
+      path_of(pin, sizeof pin, id, ".in.scn");
+      unlink(pin);
+      path_of(pin, sizeof pin, id, ".1440.scn");
+      unlink(pin);
+      path_of(pin, sizeof pin, id, ".1440.in.scn");
+      unlink(pin);
+    } else {
+      unlink(pyuv);
+    }
+  } else if (file_size(pyuv) == (long)YUV_BYTES) {
     size_t n = 0;
     char *yuv = slurp(pyuv, YUV_BYTES, &n);
     scene_clip_t c;
@@ -645,7 +674,7 @@ static void save(cJSON *b, http_resp_t *r) {
 
 static void del(const char *id, http_resp_t *r) {
   static const char *ext[] = {".json", ".scn", ".in.scn", ".1440.scn", ".1440.in.scn", ".yuv", ".jpg", ".bg.jpg",
-                              ".yuv.part", ".thumb.part", ".bg.part"};
+                              ".yuv.part", ".scn.part", ".thumb.part", ".bg.part"};
   char p[260];
   for (size_t i = 0; i < sizeof ext / sizeof *ext; i++) {
     path_of(p, sizeof p, id, ext[i]);

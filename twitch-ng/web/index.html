@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0e0e12">
-<title>PS5 Twitch</title>
+<title>PS5 Stream</title>
 <style>
 :root{--bg:#0e0e12;--card:#18181f;--line:#2a2a35;--text:#efeff4;--dim:#9a9aa8;--acc:#9147ff;--ok:#2fbf71;--warn:#f0b429;--bad:#ef4444}
 *{box-sizing:border-box}
@@ -23,6 +23,12 @@ section{display:none}section.on{display:block}
 .card h2{font-size:14px;margin:0 0 10px;color:var(--dim);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+@media(max-width:460px){.grid2{grid-template-columns:1fr}}
+.card h2{font-size:13px;margin:0 0 12px;color:var(--dim);font-weight:700;text-transform:uppercase;letter-spacing:.06em;display:flex;align-items:center;justify-content:space-between}
+.sep{border-top:1px solid var(--line);margin:12px 0;padding-top:10px}
+.swrow{display:flex;align-items:center;justify-content:space-between;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:10px;font-weight:600}
+.swrow input{width:auto;transform:scale(1.3);margin:0}
 .stat{background:var(--bg);border-radius:8px;padding:8px}.stat b{display:block;font-size:18px}.stat span{font-size:12px;color:var(--dim)}
 button.b{background:var(--line);color:var(--text);border:0;border-radius:8px;padding:10px 14px;font:inherit;font-weight:600;cursor:pointer}
 button.b:disabled{opacity:.5}
@@ -33,10 +39,19 @@ label{display:block;font-size:13px;color:var(--dim);margin:10px 0 4px}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
 .toggle input{width:auto;transform:scale(1.3)}
 .outs{margin-top:10px;display:grid;gap:6px}
+.alert{background:#3a2b10;border:1px solid var(--warn);color:#fde68a;border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:10px;display:none}
+.precheck{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;color:var(--dim);margin-bottom:10px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.precheck b{color:var(--text)}
 .microw{display:flex;align-items:center;gap:8px;margin:2px 0 8px;font-size:13px;color:var(--dim)}
 .micmeter{flex:1;height:8px;border-radius:4px;background:var(--bg);overflow:hidden;position:relative}
 .micmeter b{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff;opacity:.7;left:0;display:none}
 details.tune{margin-top:10px}details.tune summary{cursor:pointer;color:var(--dim);font-size:14px}
+.ptabs{display:grid;grid-template-columns:repeat(2,1fr);gap:6px;margin-bottom:12px}
+.ptab{display:flex;align-items:center;justify-content:space-between;background:var(--bg);color:var(--dim);border:2px solid var(--line);border-radius:10px;padding:9px 11px;font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.ptab.sel{color:var(--text);border-color:var(--acc)}
+.ptab .pbadge{font-size:11px;padding:2px 6px;border-radius:99px;background:var(--line);color:var(--dim)}
+.ptab .pbadge.on{background:var(--ok);color:#0b1f13}
+.ppanel{display:none;border-top:1px solid var(--line);padding-top:10px}.ppanel.on{display:block}
 .micmeter i{display:block;height:100%;width:0;background:#3ecf6e;transition:width .3s}
 .micdot{width:10px;height:10px;border-radius:50%;background:var(--line)}.micdot.on{background:#3ecf6e}
 input[type=range]{width:100%}
@@ -101,7 +116,7 @@ a{color:#bf94ff}
 </head>
 <body>
 <header>
-  <div class="top"><h1>PS5 &rarr; Twitch</h1><span id="pill" class="pill">offline</span></div>
+  <div class="top"><h1 id="hdrtitle">PS5 Stream</h1><span id="pill" class="pill">offline</span></div>
   <nav>
     <button data-t="stream" class="on">Stream</button><button data-t="channel">Channel</button>
     <button data-t="chat">Chat</button><button data-t="mod">Mod</button><button data-t="setup">Setup</button>
@@ -111,6 +126,8 @@ a{color:#bf94ff}
 
 <section id="stream" class="on">
   <div class="card">
+    <div id="netalert" class="alert"></div>
+    <div id="precheck" class="precheck"></div>
     <div class="row" style="margin-bottom:10px">
       <button id="go" class="b pri big">Go live</button>
     </div>
@@ -206,124 +223,187 @@ a{color:#bf94ff}
 
 <section id="setup">
   <div class="card">
-    <h2>Where to stream</h2>
-    <div class="toggle"><span>Twitch</span><input type="checkbox" id="twon"></div>
-    <div class="toggle"><span>YouTube</span><input type="checkbox" id="yton"></div>
-    <div class="muted">Turn on both to stream to Twitch and YouTube at once. The PS5 encodes once and sends the same stream to each, so you need about 6.5 Mbps of upload per destination at the 6 Mbps setting. Twitch's rules allow this, but don't send Twitch viewers to the other stream (titles, chat commands, panels).</div>
+    <h2>Stream destination</h2>
+    <div class="muted" id="destsum" style="margin-bottom:10px">Pick a platform below to configure and turn it on.</div>
+    <div class="ptabs" id="ptabs">
+      <button type="button" class="ptab sel" data-p="tw"><span>Twitch</span><span class="pbadge" id="pbadge_tw">off</span></button>
+      <button type="button" class="ptab" data-p="yt"><span>YouTube</span><span class="pbadge" id="pbadge_yt">off</span></button>
+      <button type="button" class="ptab" data-p="fb"><span>Facebook Live</span><span class="pbadge" id="pbadge_fb">off</span></button>
+      <button type="button" class="ptab" data-p="tt"><span>TikTok Live</span><span class="pbadge" id="pbadge_tt">off</span></button>
+    </div>
+
+    <div class="ppanel on" id="pp_tw">
+      <label class="swrow"><span>Stream to Twitch</span><input type="checkbox" id="twon"></label>
+      <div class="muted" id="keystate"></div>
+      <div class="row" style="margin-top:6px"><input id="key" type="password" autocomplete="off" placeholder="Paste Twitch stream key" style="flex:1"><button id="savekey" class="b">Save</button></div>
+      <label for="ingest">Twitch server</label>
+      <select id="ingest">
+        <option value="rtmps://ingest.global-contribute.live-video.net/app">Automatic, encrypted (RTMPS, port 443)</option>
+        <option value="rtmp://ingest.global-contribute.live-video.net/app">Automatic, plain (RTMP, port 1935)</option>
+      </select>
+      <div class="toggle"><span>Test mode (Twitch bandwidth test, not public)</span><input type="checkbox" id="testmode"></div>
+      <details class="tune">
+        <summary>How to get key &amp; Twitch account login</summary>
+        <div class="muted" style="margin-top:6px">Stream key: twitch.tv &rarr; Creator Dashboard &rarr; Settings &rarr; Stream. Stored encrypted on the PS5; never shown again.</div>
+        <div id="acct" class="muted" style="margin-top:10px"></div>
+        <div id="clientbox">
+          <label for="cid">Twitch app client ID (optional, for chat/title)</label>
+          <div class="row"><input id="cid" autocomplete="off" placeholder="e.g. abcd1234..." style="flex:1"><button id="savecid" class="b">Save</button></div>
+          <ol class="muted">
+            <li>Open <a href="https://dev.twitch.tv/console/apps/create" target="_blank" rel="noopener">dev.twitch.tv/console/apps/create</a> (needs 2-factor login on your Twitch account).</li>
+            <li>Name: anything unique, e.g. <i>yourname-ps5-stream</i>. OAuth Redirect URL: <code>http://localhost</code>. Category: <i>Broadcaster Suite</i>. Client Type: <b>Public</b>.</li>
+            <li>Create, open the app, copy the <b>Client ID</b> here.</li>
+          </ol>
+        </div>
+        <div id="loginbox" style="display:none;margin-top:8px">
+          <button id="login" class="b pri big">Log in with Twitch</button>
+          <div id="devcode" style="display:none">
+            <div class="muted">On your phone, open <a id="devuri" target="_blank" rel="noopener" href="https://www.twitch.tv/activate">twitch.tv/activate</a> and enter:</div>
+            <div class="code" id="devusercode"></div>
+            <div class="muted" id="devstate">Waiting for you to approve&hellip;</div>
+          </div>
+        </div>
+        <button id="logout" class="b" style="display:none;margin-top:8px">Log out</button>
+      </details>
+    </div>
+
+    <div class="ppanel" id="pp_yt">
+      <label class="swrow"><span>Stream to YouTube</span><input type="checkbox" id="yton"></label>
+      <div class="muted" id="ytkeystate"></div>
+      <div class="row" style="margin-top:6px"><input id="ytkey" type="password" autocomplete="off" placeholder="Paste YouTube stream key" style="flex:1"><button id="saveytkey" class="b">Save</button></div>
+      <label for="ytingest">YouTube server</label>
+      <select id="ytingest">
+        <option value="rtmps://a.rtmps.youtube.com:443/live2">Encrypted (RTMPS, port 443)</option>
+        <option value="rtmp://a.rtmp.youtube.com/live2">Plain (RTMP, port 1935)</option>
+      </select>
+      <button id="rmytkey" class="b" style="display:none;margin-top:8px">Remove YouTube key</button>
+      <details class="tune">
+        <summary>How to get YouTube key &amp; DNS option</summary>
+        <ol class="muted">
+          <li>In <a href="https://studio.youtube.com" target="_blank" rel="noopener">YouTube Studio</a>, choose <b>Create &rarr; Go live &rarr; Stream</b>. First-time channels need verification (up to 24h).</li>
+          <li>Copy the <b>Stream key</b> here. With Auto-start on, the stream goes live as soon as video arrives.</li>
+          <li>Set title, privacy and chat in YouTube Studio.</li>
+        </ol>
+        <label for="sdns" style="margin-top:8px">DNS server for streaming (optional)</label>
+        <div class="row"><input id="sdns" autocomplete="off" inputmode="decimal" placeholder="e.g. 1.1.1.1" style="flex:1"><button id="savesdns" class="b">Save</button></div>
+        <div class="muted" style="margin-top:6px">Only needed if your PS5's DNS blocks YouTube (e.g. Y2JB / nanoDNS). Only the streaming server is looked up there; the rest of the console keeps its DNS.</div>
+      </details>
+    </div>
+
+    <div class="ppanel" id="pp_fb">
+      <label class="swrow"><span>Stream to Facebook Live</span><input type="checkbox" id="fbon"></label>
+      <div class="muted" id="fbkeystate"></div>
+      <div class="row" style="margin-top:6px"><input id="fbkey" type="password" autocomplete="off" placeholder="Paste Facebook stream key" style="flex:1"><button id="savefbkey" class="b">Save</button></div>
+      <label for="fbingest">Facebook server</label>
+      <select id="fbingest">
+        <option value="rtmps://live-api-s.facebook.com:443/rtmp">Encrypted (RTMPS, port 443)</option>
+        <option value="rtmp://live-api-s.facebook.com:80/rtmp">Plain (RTMP, port 80)</option>
+      </select>
+      <button id="rmfbkey" class="b" style="display:none;margin-top:8px">Remove Facebook key</button>
+      <details class="tune">
+        <summary>How to get Facebook Live key</summary>
+        <ol class="muted">
+          <li>Open <a href="https://www.facebook.com/live/producer" target="_blank" rel="noopener">Facebook Live Producer</a>, choose <b>Go live &rarr; Streaming software</b>.</li>
+          <li>Copy the <b>Stream key</b> here (enable <b>Persistent stream key</b> in Facebook if you want to reuse it).</li>
+          <li>Set your title, audience and chat in Facebook Live Producer, then press <b>Go live</b> here and in Facebook.</li>
+        </ol>
+      </details>
+    </div>
+
+    <div class="ppanel" id="pp_tt">
+      <label class="swrow"><span>Stream to TikTok Live</span><input type="checkbox" id="tton"></label>
+      <label for="tturl">Server URL</label>
+      <div class="row"><input id="tturl" autocomplete="off" placeholder="rtmps://..." style="flex:1"><button id="savetturl" class="b">Save</button></div>
+      <div class="muted" id="ttkeystate" style="margin-top:8px"></div>
+      <div class="row" style="margin-top:6px"><input id="ttkey" type="password" autocomplete="off" placeholder="Paste TikTok stream key" style="flex:1"><button id="savettkey" class="b">Save</button></div>
+      <button id="rmttkey" class="b" style="display:none;margin-top:8px">Remove TikTok key</button>
+      <details class="tune">
+        <summary>How to get TikTok Live URL &amp; key</summary>
+        <ol class="muted">
+          <li>Open <a href="https://livecenter.tiktok.com/producer" target="_blank" rel="noopener">TikTok LIVE Center</a> (or <b>Go LIVE &rarr; Cast to PC / Streaming software</b> in the TikTok app; requires RTMP access on your account).</li>
+          <li>Copy both the <b>Server URL</b> (<code>rtmps://...</code>) and <b>Stream key</b> here. TikTok usually rotates these for each broadcast.</li>
+          <li>Set your title and topic in TikTok LIVE Center, then press <b>Go live</b> here.</li>
+        </ol>
+      </details>
+    </div>
   </div>
   <div class="card">
-    <h2>Twitch stream key</h2>
-    <div class="muted" id="keystate"></div>
-    <div class="row" style="margin-top:6px"><input id="key" type="password" autocomplete="off" placeholder="Paste stream key" style="flex:1"><button id="savekey" class="b">Save</button></div>
-    <div class="muted" style="margin-top:6px">From twitch.tv &rarr; Creator Dashboard &rarr; Settings &rarr; Stream. Stored encrypted on the PS5; never shown again.</div>
-  </div>
-  <div class="card">
-    <h2>Microphone</h2>
-    <div class="toggle"><span>Include my mic in the stream</span><input type="checkbox" id="micon"></div>
-    <ol class="muted">
-      <li>On the PS5, press the <b>Create</b> button, open the options (the sliders icon), and under <b>Video Clips</b> turn on <b>Include Your Mic's Audio</b>. The stream uses the same audio the PS5 records clips with.</li>
-      <li>The mic is whatever <b>Settings &rarr; Sound &rarr; Microphone &rarr; Input Device</b> uses: the controller, a headset plugged into it, or a USB headset or mic.</li>
-      <li>The Stream tab gets a <b>Mute mic</b> button and a level meter that lights up while you talk.</li>
-    </ol>
-    <label for="duck">Lower the game while I talk: <b id="duckv"></b></label>
+    <h2>Microphone &amp; Audio</h2>
+    <label class="swrow"><span>Include my mic in the stream</span><input type="checkbox" id="micon"></label>
+    <div class="grid2">
+      <div><label for="gamegain">Game volume: <b id="gamegainv"></b></label><input type="range" id="gamegain" min="-30" max="6" step="1"></div>
+      <div><label for="micgain">Mic volume: <b id="micgainv"></b></label><input type="range" id="micgain" min="-10" max="20" step="1"></div>
+    </div>
+    <label for="duck">Duck game while talking: <b id="duckv"></b></label>
     <input type="range" id="duck" min="-24" max="0" step="1">
-    <label for="micgain">Mic volume: <b id="micgainv"></b></label>
-    <input type="range" id="micgain" min="-10" max="20" step="1">
-    <div class="muted">The game plays at full volume and dips only while you're talking, then comes back about half a second after you stop. Viewers hear this; what you hear on the PS5 doesn't change.</div>
-    <div class="toggle" style="margin-top:12px"><span>Remove background noise</span><input type="checkbox" id="ns"></div>
-    <div class="muted">Takes fans, hum and clicks out of your mic, so they don't reach viewers or dip the game. Your voice gets to viewers 30 ms later, which you won't notice. <span id="nsstate"></span></div>
+    <div class="toggle" style="margin-top:10px"><span>Remove background noise (fans/hums)</span><input type="checkbox" id="ns"></div>
+    <div class="muted" id="nsstate"></div>
+    <details class="tune">
+      <summary>PS5 mic setup guide</summary>
+      <ol class="muted">
+        <li>On the PS5, press <b>Create</b> &rarr; options (sliders icon) &rarr; <b>Video Clips</b> &rarr; turn on <b>Include Your Mic's Audio</b>.</li>
+        <li>Input comes from <b>Settings &rarr; Sound &rarr; Microphone</b> (controller, headset, or USB mic).</li>
+        <li>While live, the Stream tab shows a <b>Mute mic</b> button and live level meter.</li>
+      </ol>
+    </details>
     <details class="tune" id="tune">
       <summary>Fine-tune ducking</summary>
-      <label for="sens">Sensitivity, quietest voice that counts as talking: <b id="sensv"></b></label>
+      <label for="sens">Voice threshold: <b id="sensv"></b></label>
       <input type="range" id="sens" min="-75" max="-30" step="1">
-      <div class="muted">Left = more sensitive. While streaming, the white mark on the Stream tab's mic meter shows this level; set it just above where the meter sits when you're quiet.</div>
-      <label for="att">Fade down when you start talking: <b id="attv"></b></label>
-      <input type="range" id="att" min="5" max="200" step="5">
-      <label for="hold">Hold through pauses: <b id="holdv"></b></label>
-      <input type="range" id="hold" min="0" max="2000" step="50">
-      <label for="rel">Fade back up after you stop: <b id="relv"></b></label>
+      <div class="muted">Left = more sensitive. Set just above the quiet mark on the Stream tab's mic meter.</div>
+      <div class="grid2">
+        <div><label for="att">Fade down: <b id="attv"></b></label><input type="range" id="att" min="5" max="200" step="5"></div>
+        <div><label for="hold">Hold pause: <b id="holdv"></b></label><input type="range" id="hold" min="0" max="2000" step="50"></div>
+      </div>
+      <label for="rel">Fade back up: <b id="relv"></b></label>
       <input type="range" id="rel" min="100" max="3000" step="50">
-      <button id="tunereset" class="b" style="margin-top:10px">Reset ducking to defaults</button>
+      <button id="tunereset" class="b" style="margin-top:10px">Reset ducking defaults</button>
     </details>
   </div>
   <div class="card">
-    <h2>YouTube</h2>
-    <div class="muted" id="ytkeystate"></div>
-    <div class="row" style="margin-top:6px"><input id="ytkey" type="password" autocomplete="off" placeholder="Paste YouTube stream key" style="flex:1"><button id="saveytkey" class="b">Save</button></div>
-    <label for="ytingest">Server</label>
-    <select id="ytingest">
-      <option value="rtmps://a.rtmps.youtube.com:443/live2">Encrypted (RTMPS, port 443)</option>
-      <option value="rtmp://a.rtmp.youtube.com/live2">Plain (RTMP, port 1935)</option>
-    </select>
-    <ol class="muted">
-      <li>In <a href="https://studio.youtube.com" target="_blank" rel="noopener">YouTube Studio</a>, choose <b>Create &rarr; Go live &rarr; Stream</b>. The first time, YouTube asks you to verify your channel, and live streaming can take up to 24 hours to turn on.</li>
-      <li>Copy the <b>Stream key</b> here. With YouTube's default settings (Auto-start on), the stream goes live as soon as the video arrives.</li>
-      <li>Set the title, privacy and chat in YouTube Studio or the YouTube Studio app.</li>
-    </ol>
-    <button id="rmytkey" class="b" style="display:none">Remove YouTube key</button>
-    <label for="sdns" style="margin-top:12px">DNS server for streaming (optional)</label>
-    <div class="row"><input id="sdns" autocomplete="off" inputmode="decimal" placeholder="e.g. 1.1.1.1" style="flex:1"><button id="savesdns" class="b">Save</button></div>
-    <div class="muted" style="margin-top:6px">Only needed if your PS5's DNS blocks YouTube (common with Y2JB, whether set on the console, in a DNS payload like nanoDNS, or on your network), which also blocks streaming to it. Enter a DNS server that doesn't block YouTube: a public one such as 1.1.1.1 or 8.8.8.8, or your router's address. Only the streaming server's address is looked up there; the rest of the console, including the YouTube app, keeps its DNS, so the jailbreak stays protected.</div>
-  </div>
-  <div class="card">
     <h2>Scenes</h2>
-    <div class="muted">Full-screen pictures viewers see instead of the game: <i>Starting soon</i>, <i>Be right back</i>, an ending screen, or anything you like. Switch to them from the Stream tab.</div>
-    <div id="scenelist" style="margin-top:6px"></div>
+    <div class="muted">Upload up to 8 custom images (Starting soon, BRB, Home screen). All saved scenes stay on your PS5—pick one below for when you leave a game or switch live on the Stream tab.</div>
+    <div id="scenelist" style="margin-top:8px"></div>
     <div class="muted" id="scenehires" style="display:none;margin-top:6px"></div>
-    <button id="newscene" class="b pri" style="margin-top:10px">New scene</button>
-    <div class="toggle" style="margin-top:12px"><span>Fade between the game and scenes</span><input type="checkbox" id="trans"></div>
-    <div class="muted">The picture (and the game's sound, for silent scenes) fades to black and back instead of cutting. Off: instant cuts.</div>
-    <h2 style="margin-top:16px">When to show them</h2>
-    <label for="r_away">When I leave the game (Home screen, other apps)</label>
-    <select id="r_away"></select>
-    <label for="r_blocked">When the game blocks capture (protected scenes)</label>
-    <select id="r_blocked"></select>
-    <label for="r_start">When the stream starts</label>
-    <div class="rule"><select id="r_start"></select><select id="r_startmin">
-      <option value="0">until I switch to the game</option><option value="1">for 1 minute</option><option value="2">for 2 minutes</option>
-      <option value="5">for 5 minutes</option><option value="10">for 10 minutes</option><option value="15">for 15 minutes</option></select></div>
-    <label for="r_end">When I stop the stream, first show</label>
-    <div class="rule"><select id="r_end"></select><select id="r_ends">
-      <option value="5">for 5 seconds</option><option value="10">for 10 seconds</option><option value="15">for 15 seconds</option>
-      <option value="30">for 30 seconds</option><option value="60">for 1 minute</option></select></div>
-    <div class="muted" style="margin-top:6px">While the end scene is up, tapping Stop again ends the stream right away.</div>
-  </div>
-  <div class="card">
-    <h2>Quality</h2>
-    <label for="res">Resolution</label>
-    <select id="res"><option value="1080">1080p, 60 fps</option><option value="1440">1440p, 60 fps</option></select>
-    <div class="muted" id="reshelp"></div>
-    <label for="bitrate">Video bitrate</label>
-    <select id="bitrate"></select>
-    <label for="ingest">Twitch server</label>
-    <select id="ingest">
-      <option value="rtmps://ingest.global-contribute.live-video.net/app">Automatic, encrypted (RTMPS, port 443)</option>
-      <option value="rtmp://ingest.global-contribute.live-video.net/app">Automatic, plain (RTMP, port 1935)</option>
-    </select>
-    <div class="toggle"><span>Test mode (Twitch bandwidth test, not public)</span><input type="checkbox" id="testmode"></div>
-    <div class="muted">Changes save right away.</div>
-  </div>
-  <div class="card">
-    <h2>Twitch account</h2>
-    <div id="acct" class="muted"></div>
-    <div id="clientbox">
-      <label for="cid">Twitch app client ID</label>
-      <div class="row"><input id="cid" autocomplete="off" placeholder="e.g. abcd1234..." style="flex:1"><button id="savecid" class="b">Save</button></div>
-      <ol class="muted">
-        <li>Open <a href="https://dev.twitch.tv/console/apps/create" target="_blank" rel="noopener">dev.twitch.tv/console/apps/create</a> (needs 2-factor login on your Twitch account).</li>
-        <li>Name: anything unique, e.g. <i>yourname-ps5-stream</i>. OAuth Redirect URL: <code>http://localhost</code>. Category: <i>Broadcaster Suite</i>. Client Type: <b>Public</b>.</li>
-        <li>Create, open the app, copy the <b>Client ID</b> here.</li>
-      </ol>
+    <div class="row" style="margin-top:10px;justify-content:space-between">
+      <button id="newscene" class="b pri">Upload / New scene</button>
+      <label class="toggle" style="margin:0;gap:8px"><span class="muted">Fade transitions</span><input type="checkbox" id="trans"></label>
     </div>
-    <div id="loginbox" style="display:none">
-      <button id="login" class="b pri big">Log in with Twitch</button>
-      <div id="devcode" style="display:none">
-        <div class="muted">On your phone, open <a id="devuri" target="_blank" rel="noopener" href="https://www.twitch.tv/activate">twitch.tv/activate</a> and enter:</div>
-        <div class="code" id="devusercode"></div>
-        <div class="muted" id="devstate">Waiting for you to approve&hellip;</div>
+    <div class="sep">
+      <div class="grid2">
+        <div><label for="r_away" style="margin-top:0">When I go Home / leave game</label><select id="r_away"></select></div>
+        <div><label for="r_blocked" style="margin-top:0">When game blocks capture</label><select id="r_blocked"></select></div>
       </div>
     </div>
-    <button id="logout" class="b" style="display:none;margin-top:8px">Log out</button>
+    <details class="tune">
+      <summary>Start &amp; end stream scenes (optional)</summary>
+      <label for="r_start">When stream starts</label>
+      <div class="rule"><select id="r_start"></select><select id="r_startmin">
+        <option value="0">until I switch to game</option><option value="1">for 1 minute</option><option value="2">for 2 minutes</option>
+        <option value="5">for 5 minutes</option><option value="10">for 10 minutes</option><option value="15">for 15 minutes</option></select></div>
+      <label for="r_end">When stream stops</label>
+      <div class="rule"><select id="r_end"></select><select id="r_ends">
+        <option value="5">for 5 seconds</option><option value="10">for 10 seconds</option><option value="15">for 15 seconds</option>
+        <option value="30">for 30 seconds</option><option value="60">for 1 minute</option></select></div>
+    </details>
+  </div>
+  <div class="card">
+    <h2>Quality &amp; Network</h2>
+    <div class="grid2">
+      <div><label for="res">Resolution</label><select id="res"><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option></select></div>
+      <div><label for="fps">Frame rate</label><select id="fps"><option value="60">60 fps</option><option value="30">30 fps</option></select></div>
+    </div>
+    <div class="muted" id="reshelp" style="margin-top:4px"></div>
+    <div class="grid2">
+      <div><label for="bitrate">Video bitrate</label><select id="bitrate"></select></div>
+      <div><label for="audiokbps">Audio bitrate (AAC)</label><select id="audiokbps"><option value="128">128 kbps</option><option value="160">160 kbps (default)</option><option value="192">192 kbps</option><option value="256">256 kbps</option></select></div>
+    </div>
+    <div class="sep">
+      <label for="congested" style="margin-top:0">Latency &amp; stability buffer</label>
+      <select id="congested"><option value="400">Low latency / Wired (400 ms)</option><option value="800">Wi-Fi optimized (800 ms)</option><option value="1000">Standard (1000 ms)</option><option value="2000">High stability (2000 ms)</option></select>
+      <div class="toggle" style="margin-top:10px"><span>Dynamic bitrate (auto-lower on congestion)</span><input type="checkbox" id="dynrate"></div>
+    </div>
+    <div class="muted">Changes save right away (apply on next stream).</div>
   </div>
   <div class="card">
     <h2>Help &amp; bug reports</h2>
@@ -367,8 +447,8 @@ a{color:#bf94ff}
     </div>
     <div class="card">
       <h2>Background</h2>
-      <div class="row"><button class="b" data-bgm="solid">Color</button><button class="b" data-bgm="gradient">Gradient</button><button class="b" id="edphotobtn">Photo&hellip;</button>
-        <input type="file" id="edphoto" accept="image/*" style="display:none"></div>
+      <div class="row"><button class="b" data-bgm="solid">Color</button><button class="b" data-bgm="gradient">Gradient</button><button class="b" id="edphotobtn">Photo / Video&hellip;</button>
+        <input type="file" id="edphoto" accept="image/*,video/mp4,video/webm,video/quicktime,.gif,.mp4,.webm,.mov" style="display:none"></div>
       <div class="colors" style="margin-top:8px"><input type="color" id="edc1"><input type="color" id="edc2"><span class="muted" id="edcnote"></span></div>
       <div id="edgrad"><label for="edangle">Gradient angle: <b id="edanglev"></b></label><input type="range" id="edangle" min="0" max="360" step="15"></div>
       <div id="edphotoopts" style="display:none"><label for="eddim">Darken the photo: <b id="eddimv"></b></label><input type="range" id="eddim" min="0" max="0.8" step="0.05">
@@ -423,21 +503,36 @@ function fmt(s){s=Math.floor(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/6
 
 async function refresh(){
   try{S=await api('/api/status')}catch(e){$('#pill').textContent='PS5 unreachable';return}
-  const st=S.stream,tw=S.twitch,se=S.settings,yt=S.youtube||{};
-  const dn=[];if(se.twitch_on)dn.push('Twitch');if(se.youtube_on)dn.push('YouTube');
-  const twTest=se.twitch_on&&se.test_mode;
-  const missing=[];if(se.twitch_on&&!tw.key_set)missing.push('Twitch');if(se.youtube_on&&!yt.key_set)missing.push('YouTube');
+  const st=S.stream,tw=S.twitch,se=S.settings,yt=S.youtube||{},fb=S.facebook||{},tt=S.tiktok||{};
+  const dn=[];if(se.twitch_on)dn.push('Twitch');if(se.youtube_on)dn.push('YouTube');if(se.facebook_on)dn.push('Facebook Live');if(se.tiktok_on)dn.push('TikTok Live');
+  $('#hdrtitle').textContent=dn.length?('PS5 \u2192 '+dn.join(' + ')):'PS5 Stream';
+  const twTest=se.twitch_on&&se.test_mode,twOnlyTest=twTest&&!se.youtube_on&&!se.facebook_on&&!se.tiktok_on;
+  const missing=[];if(se.twitch_on&&!tw.key_set)missing.push('Twitch');if(se.youtube_on&&!yt.key_set)missing.push('YouTube');if(se.facebook_on&&!fb.key_set)missing.push('Facebook Live');if(se.tiktok_on&&(!se.tt_ingest||!tt.key_set))missing.push('TikTok Live (URL and key)');
   const pill=$('#pill');pill.className='pill';
-  if(st.running){pill.textContent=twTest&&!se.youtube_on?'TEST':(st.paused?'PAUSED':(st.connected?'LIVE':'RECONNECTING'));pill.classList.add(twTest&&!se.youtube_on?'test':(st.paused?'paused':'live'))}else pill.textContent='offline';
-  const go=$('#go');go.textContent=st.running?(st.ending_s>=0?'Stop now':'Stop stream'):(!dn.length?'Go live':(twTest&&!se.youtube_on?'Start test stream':'Go live on '+dn.join(' + ')));go.className='b big '+(st.running?'red':'pri');
-  const so=st.outputs||[],nm=o=>o.name=='youtube'?'YouTube':o.name=='twitch'?'Twitch':o.name;
+  if(st.running){pill.textContent=twOnlyTest?'TEST':(st.paused?'PAUSED':(st.connected?'LIVE':'RECONNECTING'));pill.classList.add(twOnlyTest?'test':(st.paused?'paused':'live'))}else pill.textContent='offline';
+  const go=$('#go');go.textContent=st.running?(st.ending_s>=0?'Stop now':'Stop stream'):(!dn.length?'Go live':(twOnlyTest?'Start test stream':'Go live on '+dn.join(' + ')));go.className='b big '+(st.running?'red':'pri');
+  const pc=$('#precheck');
+  if(!st.running){
+    pc.style.display='flex';
+    const parts=['<b>'+(se.height||1080)+'p'+(se.fps||60)+'</b>','<b>'+(se.bitrate_kbps/1000).toFixed(1)+' Mbps</b>','AAC '+(se.audio_kbps||160)+'k',se.mic_on?'<b>Mic ON</b>':'Mic off',dn.length?'<b>'+dn.join(' + ')+'</b>':'No platform'];
+    if(twTest)parts.push('<span style="color:var(--acc)">TEST MODE</span>');
+    if(missing.length)parts.push('<span style="color:var(--warn)">Missing '+missing.join(', ')+'</span>');
+    pc.innerHTML=parts.join(' &middot; ');
+  }else pc.style.display='none';
+  const na=$('#netalert');
+  if(st.running&&st.encode_kbps&&se.bitrate_kbps&&st.encode_kbps<se.bitrate_kbps){
+    na.style.display='block';na.textContent='Wi-Fi congestion: bitrate auto-lowered to '+(st.encode_kbps/1000).toFixed(1)+' Mbps (target '+(se.bitrate_kbps/1000).toFixed(1)+' Mbps)';
+  }else if(st.running&&st.queue_ms>(se.congested_ms||800)*0.7){
+    na.style.display='block';na.textContent='High Wi-Fi jitter ('+st.queue_ms+' ms buffer) — frames may drop';
+  }else na.style.display='none';
+  const so=st.outputs||[],nm=o=>o.name=='youtube'?'YouTube':o.name=='twitch'?'Twitch':o.name=='facebook'?'Facebook Live':o.name=='tiktok'?'TikTok Live':o.name;
   const conn=so.length>1?(so.filter(o=>o.connected).length?('Live on '+so.filter(o=>o.connected).map(nm).join(' + ')+(st.tls?' (encrypted)':'')+(so.some(o=>!o.connected)?'; '+so.filter(o=>!o.connected).map(nm).join(' + ')+' reconnecting…':'')):'Connecting / reconnecting…'):(st.connected?('Connected'+(st.tls?' (encrypted)':'')):'Connecting / reconnecting…');
-  $('#streamline').textContent=st.running?((st.height?st.height+'p'+(st.res_fallback?' (the PS5 wouldn\'t capture 1440p here)':'')+(st.mic_off_hires?' (game sound only: no mic at 1440p yet)':'')+' · ':'')+conn+(st.ending_s>=0?' — showing your end scene, stopping in '+st.ending_s+' s':st.paused?(' — showing "'+sceneName(st.scene)+'"'+(st.brb_reason==1?'':st.brb_reason==2?' (you left the game)':' (capture blocked)')):'')):(!dn.length?'Turn on Twitch or YouTube on the Setup tab.':missing.length?('Add your '+missing.join(' and ')+' stream key on the Setup tab first.'):(twTest?'Not streaming. Twitch is in test mode (not public).':'Not streaming.'));
+  $('#streamline').textContent=st.running?((st.height?st.height+'p'+(st.res_fallback?' (the PS5 wouldn\'t capture 1440p here)':'')+(st.mic_off_hires?' (game sound only: no mic at 1440p yet)':'')+' · ':'')+conn+(st.ending_s>=0?' — showing your end scene, stopping in '+st.ending_s+' s':st.paused?(' — showing "'+sceneName(st.scene)+'"'+(st.brb_reason==1?'':st.brb_reason==2?' (you left the game)':' (capture blocked)')):'')):(!dn.length?'Turn on a destination on the Setup tab.':missing.length?('Add your '+missing.join(' and ')+' details on the Setup tab first.'):(twTest?'Not streaming. Twitch is in test mode (not public).':'Not streaming.'));
   if(st.running&&se.mic_on)$('#streamline').textContent+=st.mic_muted?' · mic muted':st.mic_unavailable?' · mic feed unavailable (game audio only)':st.mic_live?' · mic on':' · mic starting…';
   $('#s_up').textContent=st.running?fmt(st.uptime_s):'–';$('#s_fps').textContent=st.running?st.fps.toFixed(1):'–';
   $('#s_kbps').textContent=st.running?(st.kbps/1000).toFixed(1):'–';$('#s_rec').textContent=st.running?st.reconnects:'–';$('#s_drop').textContent=st.running?st.video_dropped:'–';
   const outs=st.running?(st.outputs||[]):[];
-  $('#outs').innerHTML=outs.map(o=>{const nm=o.name=='youtube'?'YouTube':o.name=='twitch'?'Twitch':esc(o.name);
+  $('#outs').innerHTML=outs.map(o=>{const nm=o.name=='youtube'?'YouTube':o.name=='twitch'?'Twitch':o.name=='facebook'?'Facebook Live':o.name=='tiktok'?'TikTok Live':esc(o.name);
     const state=o.connected?'<span class="ok">live</span>'+(o.tls?' &middot; encrypted':''):'<span class="bad">connecting&hellip;</span>';
     const err=!o.connected&&o.last_error?'<div class="err">'+esc(o.last_error)+'</div>':'';
     return '<div class="out"><b>'+nm+'</b>'+state+' &middot; '+(o.kbps/1000).toFixed(1)+' Mbps &middot; '+o.video_dropped+' dropped &middot; '+o.reconnects+' reconnects'+err+'</div>'}).join('');
@@ -446,10 +541,17 @@ async function refresh(){
   $('#catstatus').textContent=S.game.category_status||'';
   $('#keystate').textContent=tw.key_set?'A stream key is saved.':'No stream key saved yet.';
   $('#ytkeystate').textContent=yt.key_set?'A YouTube stream key is saved.':'No YouTube stream key saved yet.';$('#rmytkey').style.display=yt.key_set?'inline-block':'none';
+  $('#fbkeystate').textContent=fb.key_set?'A Facebook Live stream key is saved.':'No Facebook Live stream key saved yet.';$('#rmfbkey').style.display=fb.key_set?'inline-block':'none';
+  $('#ttkeystate').textContent=tt.key_set?'A TikTok Live stream key is saved.':'No TikTok Live stream key saved yet.';$('#rmttkey').style.display=tt.key_set?'inline-block':'none';
   $('#dbg').checked=!!se.debug_log;$('#dbgstate').textContent=se.debug_log?'On, '+(se.debug_left_s>=86400?Math.floor(se.debug_left_s/86400)+' d '+Math.floor(se.debug_left_s%86400/3600)+' h':Math.max(1,Math.floor(se.debug_left_s/3600))+' h')+' left.':'';
   if(S.issues_url){$('#repissue').href=S.issues_url;$('#repissue').style.display='inline-block'}
-  $('#twon').checked=se.twitch_on;$('#yton').checked=se.youtube_on;$('#micon').checked=!!se.mic_on;$('#ns').checked=!!se.noise_removal;
+  $('#twon').checked=se.twitch_on;$('#yton').checked=se.youtube_on;$('#fbon').checked=!!se.facebook_on;$('#tton').checked=!!se.tiktok_on;$('#micon').checked=!!se.mic_on;$('#ns').checked=!!se.noise_removal;
+  $('#destsum').textContent=dn.length?('Active: '+dn.join(' + ')+(missing.length?' (missing '+missing.join(', ')+')':'')):'Pick a platform below, paste your key, and turn it on.';
+  [['tw',se.twitch_on,tw.key_set],['yt',se.youtube_on,yt.key_set],['fb',se.facebook_on,fb.key_set],['tt',se.tiktok_on,tt.key_set&&se.tt_ingest]].forEach(([p,on,ok])=>{
+    const b=$('#pbadge_'+p);if(!b)return;b.textContent=on?'ON':ok?'ready':'off';b.className='pbadge'+(on?' on':'')});
+  if(!pTabUser){const first=se.twitch_on?'tw':se.youtube_on?'yt':se.facebook_on?'fb':se.tiktok_on?'tt':'tw';showPlat(first)}
   $('#nsstate').textContent=!st.running||!st.mic_ducking||!se.noise_removal?'':st.noise_removal<0?'It could not start on this console, so the mic is sent as is.':st.noise_removal>0?'Working now ('+(+st.ns_load||0).toFixed(1)+'% of one CPU core).':'';
+  if(document.activeElement!==$('#gamegain')){$('#gamegain').value=se.game_gain_db??0;}$('#gamegainv').textContent=(+$('#gamegain').value>0?'+':'')+$('#gamegain').value+' dB';
   if(document.activeElement!==$('#duck')){$('#duck').value=se.duck_db;}$('#duckv').textContent=(+$('#duck').value===0?'off':$('#duck').value+' dB');
   if(document.activeElement!==$('#micgain')){$('#micgain').value=se.mic_gain_db;}$('#micgainv').textContent=(+$('#micgain').value>0?'+':'')+$('#micgain').value+' dB';
   const mr=$('#microw');mr.style.display=st.running&&se.mic_on?'flex':'none';
@@ -463,7 +565,9 @@ async function refresh(){
   $('#needlogin1').style.display=$('#needlogin2').style.display=tw.logged_in?'none':'block';
   $('#acct').innerHTML=tw.logged_in?('Logged in as <b>'+esc(tw.display_name||tw.login)+'</b>'):(tw.client_id_set?'Client ID saved. Log in below.':'Not connected.');
   $('#clientbox').style.display=tw.logged_in?'none':'block';$('#loginbox').style.display=(!tw.logged_in&&tw.client_id_set)?'block':'none';$('#logout').style.display=tw.logged_in?'inline-block':'none';
-  if(!document.activeElement||!['res','bitrate','ingest','ytingest'].includes(document.activeElement.id)){$('#res').value=String(se.height||1080);fillRates(se.height||1080,se.bitrate_kbps);$('#ingest').value=se.ingest;$('#ytingest').value=se.yt_ingest}
+  if(!document.activeElement||!['res','fps','bitrate','audiokbps','congested','ingest','ytingest','fbingest'].includes(document.activeElement.id)){$('#res').value=String(se.height||1080);$('#fps').value=String(se.fps||60);fillRates(se.height||1080,se.bitrate_kbps);$('#audiokbps').value=String(se.audio_kbps||160);$('#congested').value=String(se.congested_ms||1000);$('#ingest').value=se.ingest;$('#ytingest').value=se.yt_ingest;$('#fbingest').value=se.fb_ingest||'rtmps://live-api-s.facebook.com:443/rtmp'}
+  $('#dynrate').checked=!!se.dynamic_bitrate;
+  if(document.activeElement!==$('#tturl'))$('#tturl').value=se.tt_ingest||'';
   $('#reshelp').textContent=(se.height||1080)==1440?'1440p needs the PS5\'s video output at 1440p or 4K. At 120 Hz (for example with a 40 fps patch) that means 4K 120 Hz, which needs an Ultra High Speed HDMI cable and may not work on a base PS5; a 1080p 120 Hz output can\'t be captured at 1440p. If the PS5 won\'t capture 1440p, that stream runs at 1080p (at most 8 Mbps) and the Stream tab says so.':'';
   if(document.activeElement!==$('#sdns'))$('#sdns').value=se.stream_dns||'';
   $('#testmode').checked=se.test_mode;$('#autocat').checked=se.auto_category;$('#trans').checked=se.transitions!==false;
@@ -477,18 +581,27 @@ $('#go').onclick=async()=>{const b=$('#go');b.disabled=true;const st=S&&S.stream
   else await act('/api/stream/start');b.disabled=false;refresh()};
 
 /* setup */
+let pTabUser=false;
+function showPlat(p){$$('#ptabs .ptab').forEach(b=>b.classList.toggle('sel',b.dataset.p===p));
+  $$('.ppanel').forEach(x=>x.classList.toggle('on',x.id==='pp_'+p))}
+$$('#ptabs .ptab').forEach(b=>b.onclick=()=>{pTabUser=true;showPlat(b.dataset.p)});
 $('#savekey').onclick=async()=>{const k=$('#key').value.trim();if(!k)return;if(await act('/api/streamkey',{key:k}))$('#key').value='';refresh()};
 /* settings save as soon as they change (the 3 s refresh would otherwise undo them) */
 async function saveSet(body,msg){await act('/api/settings',body,msg);refresh()}
 $('#testmode').onchange=()=>saveSet({test_mode:$('#testmode').checked},$('#testmode').checked?'Test mode on: streams are not public':'Test mode off: Go live is public');
 /* bitrate choices follow the resolution; 1440p wants much more */
-const RATES={1080:[[8000,'8 Mbps'],[6000,'6 Mbps (good for 1080p60)'],[4500,'4.5 Mbps'],[3000,'3 Mbps (weak upload)']],
+const RATES={720:[[6000,'6 Mbps (720p60)'],[4500,'4.5 Mbps'],[3000,'3 Mbps'],[2000,'2 Mbps (weak upload)']],
+  1080:[[12000,'12 Mbps (high, YouTube/Facebook)'],[10000,'10 Mbps'],[8000,'8 Mbps (Twitch max)'],[6000,'6 Mbps (good for 1080p60)'],[4500,'4.5 Mbps'],[3000,'3 Mbps (weak upload)']],
   1440:[[20000,'20 Mbps (best)'],[15000,'15 Mbps (good for 1440p60)'],[10000,'10 Mbps (lowest that looks better than 1080p)']]};
 function fillRates(h,cur){const r=RATES[h]||RATES[1080];$('#bitrate').innerHTML=r.map(x=>'<option value="'+x[0]+'">'+x[1]+'</option>').join('');
-  $('#bitrate').value=String(r.some(x=>x[0]==cur)?cur:(h==1440?15000:6000))}
-$('#res').onchange=()=>{const h=+$('#res').value,def=h==1440?15000:6000;fillRates(h,def);
-  saveSet({height:h,bitrate_kbps:def},h==1440?'1440p at 15 Mbps (next stream); making 1440p scenes':'1080p at 6 Mbps (next stream)')};
+  $('#bitrate').value=String(r.some(x=>x[0]==cur)?cur:(h==1440?15000:h==720?4500:6000))}
+$('#res').onchange=()=>{const h=+$('#res').value,def=h==1440?15000:h==720?4500:6000;fillRates(h,def);
+  saveSet({height:h,bitrate_kbps:def},h==1440?'1440p at 15 Mbps (next stream); making 1440p scenes':h==720?'720p at 4.5 Mbps (next stream)':'1080p at 6 Mbps (next stream)')};
+$('#fps').onchange=()=>saveSet({fps:+$('#fps').value},'Frame rate saved (next stream)');
 $('#bitrate').onchange=()=>saveSet({bitrate_kbps:+$('#bitrate').value},'Bitrate saved (next stream)');
+$('#audiokbps').onchange=()=>saveSet({audio_kbps:+$('#audiokbps').value},'Audio bitrate saved (next stream)');
+$('#congested').onchange=()=>saveSet({congested_ms:+$('#congested').value},'Latency buffer saved (next stream)');
+$('#dynrate').onchange=()=>saveSet({dynamic_bitrate:$('#dynrate').checked},$('#dynrate').checked?'Dynamic bitrate on (next stream)':'Dynamic bitrate off (next stream)');
 $('#ingest').onchange=()=>saveSet({ingest:$('#ingest').value},'Server saved (next stream)');
 $('#ytingest').onchange=()=>saveSet({yt_ingest:$('#ytingest').value},'YouTube server saved (next stream)');
 $('#twon').onchange=()=>saveSet({twitch_on:$('#twon').checked},$('#twon').checked?'Twitch on (next stream)':'Twitch off (next stream)');
@@ -510,6 +623,8 @@ $('#micon').onchange=()=>saveSet({mic_on:$('#micon').checked},$('#micon').checke
 const TUNE=[['sens','voice_min_db',v=>v+' dB'],['att','attack_ms',v=>v+' ms'],['hold','hold_ms',v=>v+' ms'],['rel','release_ms',v=>(v/1000).toFixed(2)+' s']];
 TUNE.forEach(([id,key,f])=>{const el=$('#'+id);el.oninput=()=>{$('#'+id+'v').textContent=f(el.value)};el.onchange=()=>saveSet({[key]:+el.value},'Saved: '+f(el.value))});
 $('#tunereset').onclick=()=>saveSet({duck_db:-12,mic_gain_db:8,attack_ms:20,hold_ms:300,release_ms:500,voice_min_db:-60},'Ducking reset to defaults');
+$('#gamegain').oninput=()=>{$('#gamegainv').textContent=(+$('#gamegain').value>0?'+':'')+$('#gamegain').value+' dB'};
+$('#gamegain').onchange=()=>saveSet({game_gain_db:+$('#gamegain').value},'Game volume '+$('#gamegain').value+' dB');
 $('#duck').oninput=()=>{$('#duckv').textContent=(+$('#duck').value===0?'off':$('#duck').value+' dB')};
 $('#duck').onchange=()=>saveSet({duck_db:+$('#duck').value},'Game ducking '+(+$('#duck').value===0?'off':$('#duck').value+' dB'));
 $('#micgain').oninput=()=>{$('#micgainv').textContent=(+$('#micgain').value>0?'+':'')+$('#micgain').value+' dB'};
@@ -519,6 +634,14 @@ $('#yton').onchange=()=>saveSet({youtube_on:$('#yton').checked},$('#yton').check
 $('#saveytkey').onclick=async()=>{const k=$('#ytkey').value.trim();if(!k)return;if(await act('/api/youtube/streamkey',{key:k}))$('#ytkey').value='';refresh()};
 $('#savesdns').onclick=()=>saveSet({stream_dns:$('#sdns').value.trim()},$('#sdns').value.trim()?'Streaming DNS saved':'Streaming DNS off');
 $('#rmytkey').onclick=async()=>{if(!confirm('Remove the saved YouTube stream key?'))return;await act('/api/youtube/streamkey',{key:''});refresh()};
+$('#fbon').onchange=()=>saveSet({facebook_on:$('#fbon').checked},$('#fbon').checked?'Facebook Live on (next stream)':'Facebook Live off (next stream)');
+$('#fbingest').onchange=()=>saveSet({fb_ingest:$('#fbingest').value},'Facebook server saved (next stream)');
+$('#savefbkey').onclick=async()=>{const k=$('#fbkey').value.trim();if(!k)return;if(await act('/api/facebook/streamkey',{key:k}))$('#fbkey').value='';refresh()};
+$('#rmfbkey').onclick=async()=>{if(!confirm('Remove the saved Facebook Live stream key?'))return;await act('/api/facebook/streamkey',{key:''});refresh()};
+$('#tton').onchange=()=>saveSet({tiktok_on:$('#tton').checked},$('#tton').checked?'TikTok Live on (next stream)':'TikTok Live off (next stream)');
+$('#savetturl').onclick=()=>{const u=$('#tturl').value.trim();if(u&&!u.startsWith('rtmp://')&&!u.startsWith('rtmps://')){toast('Server URL must start with rtmp:// or rtmps://');return}saveSet({tt_ingest:u},u?'TikTok server URL saved':'TikTok server URL cleared')};
+$('#savettkey').onclick=async()=>{const k=$('#ttkey').value.trim();if(!k)return;if(await act('/api/tiktok/streamkey',{key:k}))$('#ttkey').value='';refresh()};
+$('#rmttkey').onclick=async()=>{if(!confirm('Remove the saved TikTok Live stream key?'))return;await act('/api/tiktok/streamkey',{key:''});refresh()};
 $('#savecid').onclick=async()=>{await act('/api/twitch/client',{client_id:$('#cid').value.trim()});refresh()};
 $('#login').onclick=async()=>{const j=await act('/api/twitch/login',{},'Approve the code on twitch.tv/activate');if(!j)return;showCode(j);pollLogin()};
 function showCode(j){$('#devcode').style.display='block';$('#devusercode').textContent=j.user_code;$('#devuri').href=j.verification_uri||'https://www.twitch.tv/activate'}
@@ -675,15 +798,38 @@ $('#edc1').oninput=()=>edSet(()=>ED.layers.bg.c1=$('#edc1').value);
 $('#edc2').oninput=()=>edSet(()=>ED.layers.bg.c2=$('#edc2').value);
 $('#edangle').oninput=()=>edSet(()=>ED.layers.bg.angle=+$('#edangle').value);
 $('#eddim').oninput=()=>edSet(()=>ED.layers.bg.dim=+$('#eddim').value);
-$$('[data-bgm]').forEach(b=>b.onclick=()=>edSet(()=>{ED.layers.bg.mode=b.dataset.bgm;if(ED.photo){ED.photo=null;ED.photoBlob=null;ED.photoRemoved=true}}));
-$('#edrmphoto').onclick=()=>edSet(()=>{ED.photo=null;ED.photoBlob=null;ED.photoRemoved=true});
+$$('[data-bgm]').forEach(b=>b.onclick=()=>edSet(()=>{ED.layers.bg.mode=b.dataset.bgm;if(ED.photo||ED.videoFile){ED.photo=null;ED.photoBlob=null;ED.videoFile=null;ED.photoRemoved=true}}));
+$('#edrmphoto').onclick=()=>edSet(()=>{ED.photo=null;ED.photoBlob=null;ED.videoFile=null;ED.photoRemoved=true});
 $('#edphotobtn').onclick=()=>$('#edphoto').click();
+function cropToCanvas(src,sw,sh){const c=document.createElement('canvas');c.width=SW;c.height=SH;const x=c.getContext('2d'),k=Math.max(SW/sw,SH/sh);
+  const w=sw*k,h=sh*k;x.drawImage(src,(SW-w)/2,(SH-h)/2,w,h);return c}
 $('#edphoto').onchange=async()=>{const f=$('#edphoto').files[0];$('#edphoto').value='';if(!f)return;
-  try{const img=await loadImg(URL.createObjectURL(f));
-    /* crop to fill 16:9 once, so the saved photo is exactly what the scene shows */
-    const c=document.createElement('canvas');c.width=SW;c.height=SH;const x=c.getContext('2d'),k=Math.max(SW/img.naturalWidth,SH/img.naturalHeight);
-    const w=img.naturalWidth*k,h=img.naturalHeight*k;x.drawImage(img,(SW-w)/2,(SH-h)/2,w,h);URL.revokeObjectURL(img.src);
-    ED.photoBlob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));ED.photo=await loadImg(URL.createObjectURL(ED.photoBlob));ED.photoRemoved=false;ED.dirty=true;syncEd()}
+  const isVid=f.type.startsWith('video/')||/\.(mp4|webm|mov)$/i.test(f.name);
+  const isGif=f.type==='image/gif'||/\.gif$/i.test(f.name);
+  if(isVid){
+    if(typeof VideoEncoder==='undefined'){toast('Video scenes need Chrome, Edge, or Safari 16.4+');return}
+    try{const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(f);
+      await new Promise((res,rej)=>{v.onloadeddata=res;v.onerror=rej});
+      v.currentTime=Math.min(0.05,v.duration||0);
+      await new Promise(r=>{v.onseeked=r;setTimeout(r,200)});
+      const c=cropToCanvas(v,v.videoWidth||SW,v.videoHeight||SH);URL.revokeObjectURL(v.src);
+      ED.photoBlob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));
+      if(!ED.photoBlob)throw new Error('encode failed');
+      ED.photo=await loadImg(URL.createObjectURL(ED.photoBlob));ED.videoFile=f;ED.photoRemoved=false;ED.dirty=true;syncEd()}
+    catch(e){toast("Couldn't open that video")}
+    return;
+  }
+  try{
+    let animGif=false;
+    if(isGif&&typeof ImageDecoder!=='undefined'&&typeof VideoEncoder!=='undefined'){
+      try{const dec=new ImageDecoder({data:await f.arrayBuffer(),type:'image/gif'});await dec.tracks.ready;
+        if(dec.tracks.selectedTrack&&dec.tracks.selectedTrack.frameCount>1)animGif=true;dec.close()}catch(e){}
+    }
+    const img=await loadImg(URL.createObjectURL(f));
+    const c=cropToCanvas(img,img.naturalWidth,img.naturalHeight);URL.revokeObjectURL(img.src);
+    ED.photoBlob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.88));
+    if(!ED.photoBlob)throw new Error('encode failed');
+    ED.photo=await loadImg(URL.createObjectURL(ED.photoBlob));ED.videoFile=animGif?f:null;ED.photoRemoved=false;ED.dirty=true;syncEd()}
   catch(e){toast("Couldn't open that picture")}};
 function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src})}
 $('#edaddtext').onclick=()=>edSet(()=>{ED.layers.texts.push(newText({t:'Text',y:SH/2+(ED.layers.texts.length%3)*120}));ED.sel=ED.layers.texts.length-1});
@@ -702,7 +848,7 @@ ecv.onpointerdown=e=>{const p=cpos(e),T=ED.layers.texts;for(let i=T.length-1;i>=
 ecv.onpointermove=e=>{if(!drag)return;const t=edSel(),p=cpos(e);let x=Math.round(p.x-drag.dx),y=Math.round(p.y-drag.dy);
   if(Math.abs(x-SW/2)<24)x=SW/2;if(Math.abs(y-SH/2)<24)y=SH/2;t.x=Math.max(0,Math.min(SW,x));t.y=Math.max(0,Math.min(SH,y));ED.dirty=true;drawEd()};
 ecv.onpointerup=ecv.onpointercancel=()=>{drag=null};
-async function openEditor(id){ED={id:id||'',audio:'silent',layers:null,photo:null,photoBlob:null,photoRemoved:false,sel:0,dirty:false,tplName:''};
+async function openEditor(id){ED={id:id||'',audio:'silent',layers:null,photo:null,photoBlob:null,videoFile:null,photoRemoved:false,sel:0,dirty:false,tplName:''};
   $('#edname').value='';$('#edtitle').textContent=id?'Edit scene':'New scene';$('#eddelete').style.display=id?'':'none';
   if(id){try{const m=await api('/api/scenes/get?id='+id);ED.audio=m.audio||'silent';$('#edname').value=m.name||'';
       ED.layers=m.layers&&m.layers.bg?m.layers:null;if(m.has_bg){try{ED.photo=await loadImg('/api/scenes/bg?id='+id+'&v='+m.updated)}catch(e){}}}
@@ -723,15 +869,78 @@ function toI420(d){const y=new Uint8Array(SW*SH*3/2),U=SW*SH,V=U+U/4;
 async function upload(id,kind,bytes,prog){const n=bytes.length,CH=65536;for(let off=0;off<n;off+=CH){
   const r=await fetch('/api/scenes/part?id='+id+'&kind='+kind+'&off='+off,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:bytes.subarray(off,Math.min(n,off+CH))});
   if(!r.ok){let m='upload failed';try{m=(await r.json()).message}catch(e){}throw new Error(m)}if(prog)prog(Math.min(n,off+CH)/n)}}
+function packScn1(chunks){
+  let dataLen=0;chunks.forEach(c=>dataLen+=c.length);
+  const n=chunks.length,hdr=12+(n+1)*4,buf=new Uint8Array(hdr+dataLen),dv=new DataView(buf.buffer);
+  buf[0]=0x53;buf[1]=0x43;buf[2]=0x4e;buf[3]=0x31; /* "SCN1" */
+  dv.setUint32(4,n,true);dv.setUint32(8,dataLen,true);
+  let off=0;
+  for(let i=0;i<n;i++){dv.setUint32(12+i*4,off,true);buf.set(chunks[i],hdr+off);off+=chunks[i].length}
+  dv.setUint32(12+n*4,off,true);return buf;
+}
+async function encodeMovingScene(file,layers,onProg){
+  const fps=(S&&S.settings&&S.settings.fps==30)?30:60;
+  const maxS=4,c=document.createElement('canvas');c.width=SW;c.height=SH;const x=c.getContext('2d');
+  const chunks=[];let encErr=null;
+  let codec='avc1.4d002a';
+  if(!(await VideoEncoder.isConfigSupported({codec,width:SW,height:SH,bitrate:4000000,framerate:fps,avc:{format:'annexb'}})).supported)
+    codec='avc1.420028';
+  const enc=new VideoEncoder({
+    output:ch=>{const b=new Uint8Array(ch.byteLength);ch.copyTo(b);chunks.push(b)},
+    error:e=>{encErr=e}
+  });
+  enc.configure({codec,width:SW,height:SH,bitrate:4000000,framerate:fps,avc:{format:'annexb'}});
+  const isGif=file.type==='image/gif'||/\.gif$/i.test(file.name);
+  if(isGif){
+    const dec=new ImageDecoder({data:await file.arrayBuffer(),type:'image/gif'});await dec.tracks.ready;
+    const fc=dec.tracks.selectedTrack.frameCount,maxFrames=fps*maxS;
+    let outIdx=0;
+    for(let i=0;i<fc&&outIdx<maxFrames;i++){
+      const {image}=await dec.decode({frameIndex:i});
+      const durUs=image.duration||100000,rep=Math.max(1,Math.round(durUs*fps/1000000));
+      const bg=cropToCanvas(image,image.displayWidth,image.displayHeight);image.close();
+      drawScene(x,layers,bg);
+      for(let r=0;r<rep&&outIdx<maxFrames;r++,outIdx++){
+        const vf=new VideoFrame(c,{timestamp:Math.round(outIdx*1000000/fps)});
+        enc.encode(vf,{keyFrame:outIdx===0||outIdx%(fps*2)===0});vf.close();
+        if(onProg)onProg(outIdx/maxFrames);
+      }
+    }
+    dec.close();
+  }else{
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.src=URL.createObjectURL(file);
+    await new Promise((res,rej)=>{v.onloadeddata=res;v.onerror=rej});
+    const dur=Math.min(v.duration||2,maxS),total=Math.max(15,Math.round(dur*fps));
+    for(let i=0;i<total;i++){
+      v.currentTime=i/fps;
+      await new Promise(r=>{v.onseeked=r;setTimeout(r,150)});
+      const bg=cropToCanvas(v,v.videoWidth||SW,v.videoHeight||SH);
+      drawScene(x,layers,bg);
+      const vf=new VideoFrame(c,{timestamp:Math.round(i*1000000/fps)});
+      enc.encode(vf,{keyFrame:i===0||i%(fps*2)===0});vf.close();
+      if(onProg)onProg((i+1)/total);
+    }
+    URL.revokeObjectURL(v.src);
+  }
+  await enc.flush();enc.close();
+  if(encErr)throw encErr;
+  const scn=packScn1(chunks);
+  if(scn.length>16*1024*1024)throw new Error('Clip too large (>16 MB); try a shorter video');
+  return scn;
+}
 $('#edsave').onclick=async()=>{const b=$('#edsave'),id=ED.id||ED.newId;if(!id)return;b.disabled=true;
   try{const c=document.createElement('canvas');c.width=SW;c.height=SH;const x=c.getContext('2d');drawScene(x,ED.layers,ED.photo);
     const yuv=toI420(x.getImageData(0,0,SW,SH).data);
     const t=document.createElement('canvas');t.width=320;t.height=180;t.getContext('2d').drawImage(c,0,0,320,180);
     const thumb=new Uint8Array(await (await new Promise(r=>t.toBlob(r,'image/jpeg',0.8))).arrayBuffer());
-    await upload(id,'yuv',yuv,p=>b.textContent='Uploading '+Math.round(p*100)+'%');
+    if(ED.videoFile){
+      const scn=await encodeMovingScene(ED.videoFile,ED.layers,p=>{b.textContent='Encoding '+Math.round(p*100)+'%'});
+      await upload(id,'scn',scn,p=>{b.textContent='Uploading clip '+Math.round(p*100)+'%'});
+    }
+    await upload(id,'yuv',yuv,p=>{if(!ED.videoFile)b.textContent='Uploading '+Math.round(p*100)+'%'});
     await upload(id,'thumb',thumb);
     if(ED.photoBlob)await upload(id,'bg',new Uint8Array(await ED.photoBlob.arrayBuffer()));
-    b.textContent='Encoding…';
+    b.textContent='Saving…';
     const j=await api('/api/scenes/save',{id,name:$('#edname').value.trim(),audio:ED.audio,layers:ED.layers,bg:ED.photoBlob?'new':ED.photoRemoved?'none':'keep'});
     toast(j.message||'Saved');closeEditor();refresh()}
   catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='Save'}};

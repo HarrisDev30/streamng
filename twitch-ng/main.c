@@ -40,8 +40,11 @@
 #endif
 #define SETTINGS DIR "/settings.json"
 #define OLD_CONFIG DIR "/config.ini"
-#define YT_KEY_FILE DIR "/youtube.bin" /* YouTube stream key, encrypted like vault.bin */
+#define YT_KEY_FILE DIR "/youtube.bin"   /* YouTube stream key, encrypted like vault.bin */
+#define FB_KEY_FILE DIR "/facebook.bin"  /* Facebook Live stream key, encrypted like vault.bin */
+#define TT_KEY_FILE DIR "/tiktok.bin"    /* TikTok Live stream key, encrypted like vault.bin */
 #define YT_INGEST_RTMPS "rtmps://a.rtmps.youtube.com:443/live2"
+#define FB_INGEST_RTMPS "rtmps://live-api-s.facebook.com:443/rtmp"
 #define PORT 8098
 #ifdef NO_PREVIEW
 #define VERSION "7.7.15-faac-nopreview"
@@ -63,6 +66,10 @@ static struct {
   int twitch_on;  /* destinations: one encode goes to each that is on */
   int youtube_on;
   char yt_ingest[256];
+  int facebook_on;
+  char fb_ingest[256];
+  int tiktok_on;
+  char tt_ingest[512];
   char stream_dns[16]; /* optional DNS server for the stream servers (YouTube is blocked in DNS on Y2JB setups) */
   int mic_on;          /* include the PS5's mic mix (needs its "Include Your Mic's Audio" clip setting) */
   double duck_db;      /* game gain while talking, dB (0 = no ducking) */
@@ -73,9 +80,14 @@ static struct {
   int noise_removal;   /* RNNoise on the separated mic */
   int debug_log;       /* detailed logging, for bug reports */
   long debug_until;    /* ...until this unix time */
-  int height;          /* 1080, or 1440 (2560x1440; scenes follow) */
-} g_set = {"rtmps://ingest.global-contribute.live-video.net/app", 6000, 1, 0, 1, 1, 0, YT_INGEST_RTMPS, "", 0, -12, 8,
-           20, 300, 500, -60, 1, 0, 0, 0, 1080};
+  int height;          /* 720, 1080, or 1440 (2560x1440; scenes follow) */
+  int fps;             /* 30 or 60 */
+  int audio_kbps;      /* 128, 160, 192, or 256 */
+  double game_gain_db; /* overall game volume, -30..6 dB */
+  int congested_ms;    /* send-queue drop threshold in ms (250..5000) */
+  int dynamic_bitrate; /* OBS-style auto step-down on congestion */
+} g_set = {"rtmps://ingest.global-contribute.live-video.net/app", 8000, 1, 0, 1, 1, 0, YT_INGEST_RTMPS, 0, FB_INGEST_RTMPS,
+           0, "", "", 0, -12, 8, 20, 300, 500, -60, 1, 0, 0, 0, 1080, 60, 192, 0, 800, 1};
 static time_t g_started; /* when the daemon started */
 
 /* Read one bounded number from a settings object (settings.json or a request). */
@@ -96,6 +108,8 @@ static void duck_settings(cJSON *o) {
 }
 
 static volatile int g_yt_key_set; /* youtube.bin holds a key */
+static volatile int g_fb_key_set; /* facebook.bin holds a key */
+static volatile int g_tt_key_set; /* tiktok.bin holds a key */
 static volatile time_t g_ending_until; /* showing the end scene; the stream stops then */
 
 static void settings_save_locked(void) {
@@ -108,6 +122,10 @@ static void settings_save_locked(void) {
   cJSON_AddBoolToObject(j, "twitch_on", g_set.twitch_on);
   cJSON_AddBoolToObject(j, "youtube_on", g_set.youtube_on);
   cJSON_AddStringToObject(j, "yt_ingest", g_set.yt_ingest);
+  cJSON_AddBoolToObject(j, "facebook_on", g_set.facebook_on);
+  cJSON_AddStringToObject(j, "fb_ingest", g_set.fb_ingest);
+  cJSON_AddBoolToObject(j, "tiktok_on", g_set.tiktok_on);
+  cJSON_AddStringToObject(j, "tt_ingest", g_set.tt_ingest);
   cJSON_AddStringToObject(j, "stream_dns", g_set.stream_dns);
   cJSON_AddBoolToObject(j, "mic_on", g_set.mic_on);
   cJSON_AddNumberToObject(j, "duck_db", g_set.duck_db);
@@ -121,6 +139,11 @@ static void settings_save_locked(void) {
   cJSON_AddBoolToObject(j, "debug_log", g_set.debug_log);
   cJSON_AddNumberToObject(j, "debug_until", (double)g_set.debug_until);
   cJSON_AddNumberToObject(j, "height", g_set.height);
+  cJSON_AddNumberToObject(j, "fps", g_set.fps);
+  cJSON_AddNumberToObject(j, "audio_kbps", g_set.audio_kbps);
+  cJSON_AddNumberToObject(j, "game_gain_db", g_set.game_gain_db);
+  cJSON_AddNumberToObject(j, "congested_ms", g_set.congested_ms);
+  cJSON_AddBoolToObject(j, "dynamic_bitrate", g_set.dynamic_bitrate);
   char *s = cJSON_Print(j);
   FILE *f = fopen(SETTINGS ".tmp", "w");
   if (f && s) {
@@ -154,6 +177,10 @@ static void settings_load(void) {
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "twitch_on"))) g_set.twitch_on = cJSON_IsTrue(x);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "youtube_on"))) g_set.youtube_on = cJSON_IsTrue(x);
   if (cJSON_IsString(x = cJSON_GetObjectItem(j, "yt_ingest"))) snprintf(g_set.yt_ingest, sizeof g_set.yt_ingest, "%s", x->valuestring);
+  if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "facebook_on"))) g_set.facebook_on = cJSON_IsTrue(x);
+  if (cJSON_IsString(x = cJSON_GetObjectItem(j, "fb_ingest"))) snprintf(g_set.fb_ingest, sizeof g_set.fb_ingest, "%s", x->valuestring);
+  if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "tiktok_on"))) g_set.tiktok_on = cJSON_IsTrue(x);
+  if (cJSON_IsString(x = cJSON_GetObjectItem(j, "tt_ingest"))) snprintf(g_set.tt_ingest, sizeof g_set.tt_ingest, "%s", x->valuestring);
   if (cJSON_IsString(x = cJSON_GetObjectItem(j, "stream_dns")) && net_set_dns_fallback(x->valuestring) == 0)
     snprintf(g_set.stream_dns, sizeof g_set.stream_dns, "%s", x->valuestring);
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "mic_on"))) g_set.mic_on = cJSON_IsTrue(x);
@@ -167,33 +194,43 @@ static void settings_load(void) {
   if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "debug_log"))) g_set.debug_log = cJSON_IsTrue(x);
   if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "debug_until"))) g_set.debug_until = (long)x->valuedouble;
   if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "height")) &&
-      (x->valuedouble == 1080 || x->valuedouble == 1440 || x->valuedouble == 2160))
+      (x->valuedouble == 720 || x->valuedouble == 1080 || x->valuedouble == 1440 || x->valuedouble == 2160))
     g_set.height = (int)x->valuedouble;
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "fps")) && (x->valuedouble == 30 || x->valuedouble == 60))
+    g_set.fps = (int)x->valuedouble;
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "audio_kbps")) &&
+      (x->valuedouble == 128 || x->valuedouble == 160 || x->valuedouble == 192 || x->valuedouble == 256))
+    g_set.audio_kbps = (int)x->valuedouble;
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "game_gain_db")) && x->valuedouble >= -30 && x->valuedouble <= 6)
+    g_set.game_gain_db = x->valuedouble;
+  if (cJSON_IsNumber(x = cJSON_GetObjectItem(j, "congested_ms")) && x->valuedouble >= 250 && x->valuedouble <= 5000)
+    g_set.congested_ms = (int)x->valuedouble;
+  if (cJSON_IsBool(x = cJSON_GetObjectItem(j, "dynamic_bitrate"))) g_set.dynamic_bitrate = cJSON_IsTrue(x);
   cJSON_Delete(j);
 }
 
-/* The YouTube key lives in its own encrypted file (vault.bin keeps its layout). */
-static int yt_key_load(char *key, size_t cap) {
-  char buf[128];
-  int ok = vault_load_secret(YT_KEY_FILE, buf, sizeof buf) == 0 && buf[0];
+/* Non-Twitch stream keys live in their own encrypted files (vault.bin keeps its layout). */
+static int secret_key_load(const char *path, char *key, size_t cap) {
+  char buf[512];
+  int ok = vault_load_secret(path, buf, sizeof buf) == 0 && buf[0];
   buf[sizeof buf - 1] = 0;
   snprintf(key, cap, "%s", ok ? buf : "");
   memset(buf, 0, sizeof buf);
   return ok ? 0 : -1;
 }
 
-static int yt_key_save(const char *key) {
+static int secret_key_save(const char *path, volatile int *flag, const char *key) {
   if (!key[0]) {
-    unlink(YT_KEY_FILE);
-    g_yt_key_set = 0;
+    unlink(path);
+    *flag = 0;
     return 0;
   }
-  char buf[128];
+  char buf[512];
   memset(buf, 0, sizeof buf);
   snprintf(buf, sizeof buf, "%s", key);
-  int rc = vault_save_secret(YT_KEY_FILE, buf, sizeof buf);
+  int rc = vault_save_secret(path, buf, sizeof buf);
   memset(buf, 0, sizeof buf);
-  if (rc == 0) g_yt_key_set = 1;
+  if (rc == 0) *flag = 1;
   return rc;
 }
 
@@ -344,6 +381,8 @@ static char *json_status(void) {
   cJSON *j = cJSON_CreateObject();
   cJSON *st = cJSON_AddObjectToObject(j, "stream");
   cJSON_AddBoolToObject(st, "running", s.running);
+  cJSON_AddNumberToObject(st, "encode_kbps", (double)s.encode_kbps);
+  cJSON_AddNumberToObject(st, "queue_ms", (double)s.queue_ms);
   cJSON_AddBoolToObject(st, "connected", s.connected);
   cJSON_AddBoolToObject(st, "tls", s.tls);
   cJSON_AddBoolToObject(st, "paused", s.paused);
@@ -409,6 +448,10 @@ static char *json_status(void) {
   twitch_vault_unlock(0);
   cJSON *yt = cJSON_AddObjectToObject(j, "youtube");
   cJSON_AddBoolToObject(yt, "key_set", g_yt_key_set);
+  cJSON *fb = cJSON_AddObjectToObject(j, "facebook");
+  cJSON_AddBoolToObject(fb, "key_set", g_fb_key_set);
+  cJSON *tt = cJSON_AddObjectToObject(j, "tiktok");
+  cJSON_AddBoolToObject(tt, "key_set", g_tt_key_set);
 
   pthread_mutex_lock(&g_smtx);
   cJSON *se = cJSON_AddObjectToObject(j, "settings");
@@ -420,6 +463,10 @@ static char *json_status(void) {
   cJSON_AddBoolToObject(se, "twitch_on", g_set.twitch_on);
   cJSON_AddBoolToObject(se, "youtube_on", g_set.youtube_on);
   cJSON_AddStringToObject(se, "yt_ingest", g_set.yt_ingest);
+  cJSON_AddBoolToObject(se, "facebook_on", g_set.facebook_on);
+  cJSON_AddStringToObject(se, "fb_ingest", g_set.fb_ingest);
+  cJSON_AddBoolToObject(se, "tiktok_on", g_set.tiktok_on);
+  cJSON_AddStringToObject(se, "tt_ingest", g_set.tt_ingest);
   cJSON_AddStringToObject(se, "stream_dns", g_set.stream_dns);
   cJSON_AddBoolToObject(se, "mic_on", g_set.mic_on);
   cJSON_AddNumberToObject(se, "duck_db", g_set.duck_db);
@@ -432,6 +479,11 @@ static char *json_status(void) {
   cJSON_AddBoolToObject(se, "noise_removal", g_set.noise_removal);
   cJSON_AddBoolToObject(se, "debug_log", g_set.debug_log);
   cJSON_AddNumberToObject(se, "height", g_set.height);
+  cJSON_AddNumberToObject(se, "fps", g_set.fps);
+  cJSON_AddNumberToObject(se, "audio_kbps", g_set.audio_kbps);
+  cJSON_AddNumberToObject(se, "game_gain_db", g_set.game_gain_db);
+  cJSON_AddNumberToObject(se, "congested_ms", g_set.congested_ms);
+  cJSON_AddBoolToObject(se, "dynamic_bitrate", g_set.dynamic_bitrate);
   long left = g_set.debug_log ? g_set.debug_until - (long)time(NULL) : 0;
   cJSON_AddNumberToObject(se, "debug_left_s", (double)(left > 0 ? left : 0));
   pthread_mutex_unlock(&g_smtx);
@@ -558,9 +610,17 @@ static char *bug_report(void) {
   diag_scrub(&in.scrub, g_set.yt_ingest, line, sizeof line);
   ROW(set, "| YouTube | %s; stream key set %s |\n", g_set.youtube_on ? "on" : "off", yn(g_yt_key_set));
   ROW(set, "| YouTube server | %s |\n", line);
+  diag_scrub(&in.scrub, g_set.fb_ingest, line, sizeof line);
+  ROW(set, "| Facebook Live | %s; stream key set %s |\n", g_set.facebook_on ? "on" : "off", yn(g_fb_key_set));
+  ROW(set, "| Facebook server | %s |\n", line);
+  diag_scrub(&in.scrub, g_set.tt_ingest, line, sizeof line);
+  ROW(set, "| TikTok Live | %s; stream key set %s |\n", g_set.tiktok_on ? "on" : "off", yn(g_tt_key_set));
+  ROW(set, "| TikTok server | %s |\n", g_set.tt_ingest[0] ? line : "not set");
   diag_scrub(&in.scrub, g_set.stream_dns, line, sizeof line);
   ROW(set, "| DNS server for streaming | %s |\n", g_set.stream_dns[0] ? line : "not set");
-  ROW(set, "| Resolution / bitrate | %dp / %ld kbps |\n", g_set.height, g_set.bitrate_kbps);
+  ROW(set, "| Resolution / bitrate | %dp%d / %ld kbps (AAC %d kbps) |\n", g_set.height, g_set.fps,
+      g_set.bitrate_kbps, g_set.audio_kbps);
+  ROW(set, "| Latency / dynamic bitrate | %d ms buffer / %s |\n", g_set.congested_ms, yn(g_set.dynamic_bitrate));
   ROW(set, "| Auto category / auto BRB / fades | %s / %s / %s |\n", yn(g_set.auto_category), yn(g_set.auto_brb),
       yn(g_set.transitions));
   ROW(set, "| Mic | %s; gain %.0f dB, game while talking %.0f dB, noise removal %s |\n", g_set.mic_on ? "on" : "off",
@@ -659,13 +719,20 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     pthread_mutex_lock(&g_smtx);
     c.bitrate_kbps = g_set.bitrate_kbps;
     c.height = g_set.height;
+    c.fps = g_set.fps;
+    c.audio_kbps = g_set.audio_kbps;
+    c.congested_ms = g_set.congested_ms;
+    c.dynamic_bitrate = g_set.dynamic_bitrate;
     int test = g_set.test_mode, tw = g_set.twitch_on, yt = g_set.youtube_on;
-    char tw_url[256], yt_url[256];
+    int fb = g_set.facebook_on, tt = g_set.tiktok_on;
+    char tw_url[256], yt_url[256], fb_url[256], tt_url[512];
     snprintf(tw_url, sizeof tw_url, "%s", g_set.ingest);
     snprintf(yt_url, sizeof yt_url, "%s", g_set.yt_ingest);
+    snprintf(fb_url, sizeof fb_url, "%s", g_set.fb_ingest);
+    snprintf(tt_url, sizeof tt_url, "%s", g_set.tt_ingest);
     pthread_mutex_unlock(&g_smtx);
     const char *err = NULL;
-    if (!tw && !yt) err = "turn on Twitch or YouTube on the Setup tab first";
+    if (!tw && !yt && !fb && !tt) err = "turn on a destination on the Setup tab first";
     if (!err && tw) {
       streamer_dest_t *d = &c.out[c.n_out];
       vault_t *v = twitch_vault_lock();
@@ -678,13 +745,35 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     }
     if (!err && yt) {
       streamer_dest_t *d = &c.out[c.n_out];
-      if (yt_key_load(d->key, sizeof d->key) != 0) err = "save your YouTube stream key first";
+      if (secret_key_load(YT_KEY_FILE, d->key, sizeof d->key) != 0) err = "save your YouTube stream key first";
       snprintf(d->name, sizeof d->name, "youtube");
       snprintf(d->url, sizeof d->url, "%s", yt_url);
       c.n_out++;
     }
-    char where[64], m[120];
-    snprintf(where, sizeof where, "%s%s%s", tw ? "Twitch" : "", tw && yt ? " + " : "", yt ? "YouTube" : "");
+    if (!err && fb) {
+      streamer_dest_t *d = &c.out[c.n_out];
+      if (secret_key_load(FB_KEY_FILE, d->key, sizeof d->key) != 0) err = "save your Facebook Live stream key first";
+      snprintf(d->name, sizeof d->name, "facebook");
+      snprintf(d->url, sizeof d->url, "%s", fb_url);
+      c.n_out++;
+    }
+    if (!err && tt) {
+      streamer_dest_t *d = &c.out[c.n_out];
+      if (!tt_url[0]) err = "enter your TikTok Live server URL first";
+      else if (secret_key_load(TT_KEY_FILE, d->key, sizeof d->key) != 0) err = "save your TikTok Live stream key first";
+      snprintf(d->name, sizeof d->name, "tiktok");
+      snprintf(d->url, sizeof d->url, "%s", tt_url);
+      c.n_out++;
+    }
+    char where[128] = "", m[160];
+    for (int i = 0; i < c.n_out; i++) {
+      const char *nm = !strcmp(c.out[i].name, "twitch") ? "Twitch"
+                       : !strcmp(c.out[i].name, "youtube") ? "YouTube"
+                       : !strcmp(c.out[i].name, "facebook") ? "Facebook Live"
+                       : "TikTok Live";
+      if (where[0]) strncat(where, " + ", sizeof where - strlen(where) - 1);
+      strncat(where, nm, sizeof where - strlen(where) - 1);
+    }
     if (err) http_reply_json(r, 400, msg_json(0, err));
     else if (streamer_start(&c) != 0) http_reply_json(r, 409, msg_json(0, "already streaming"));
     else {
@@ -746,10 +835,20 @@ static void handle(const http_req_t *q, http_resp_t *r) {
       g_set.bitrate_kbps = (long)x->valuedouble;
     /* 2160: a 4K capture test, through the API only (scenes stay 1080p) */
     if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "height")) &&
-        (x->valuedouble == 1080 || x->valuedouble == 1440 || x->valuedouble == 2160)) {
+        (x->valuedouble == 720 || x->valuedouble == 1080 || x->valuedouble == 1440 || x->valuedouble == 2160)) {
       g_set.height = (int)x->valuedouble;
       scenes_set_hires(g_set.height == 1440);
     }
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "fps")) && (x->valuedouble == 30 || x->valuedouble == 60))
+      g_set.fps = (int)x->valuedouble;
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "audio_kbps")) &&
+        (x->valuedouble == 128 || x->valuedouble == 160 || x->valuedouble == 192 || x->valuedouble == 256))
+      g_set.audio_kbps = (int)x->valuedouble;
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "game_gain_db")) && x->valuedouble >= -30 && x->valuedouble <= 6)
+      g_set.game_gain_db = x->valuedouble;
+    if (cJSON_IsNumber(x = cJSON_GetObjectItem(body, "congested_ms")) && x->valuedouble >= 250 && x->valuedouble <= 5000)
+      g_set.congested_ms = (int)x->valuedouble;
+    if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "dynamic_bitrate"))) g_set.dynamic_bitrate = cJSON_IsTrue(x);
     if (cJSON_IsString(x = cJSON_GetObjectItem(body, "ingest")) &&
         (!strncmp(x->valuestring, "rtmp://", 7) || !strncmp(x->valuestring, "rtmps://", 8)))
       snprintf(g_set.ingest, sizeof g_set.ingest, "%s", x->valuestring);
@@ -761,6 +860,14 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     if (cJSON_IsString(x = cJSON_GetObjectItem(body, "yt_ingest")) &&
         (!strncmp(x->valuestring, "rtmp://", 7) || !strncmp(x->valuestring, "rtmps://", 8)))
       snprintf(g_set.yt_ingest, sizeof g_set.yt_ingest, "%s", x->valuestring);
+    if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "facebook_on"))) g_set.facebook_on = cJSON_IsTrue(x);
+    if (cJSON_IsString(x = cJSON_GetObjectItem(body, "fb_ingest")) &&
+        (!strncmp(x->valuestring, "rtmp://", 7) || !strncmp(x->valuestring, "rtmps://", 8)))
+      snprintf(g_set.fb_ingest, sizeof g_set.fb_ingest, "%s", x->valuestring);
+    if (cJSON_IsBool(x = cJSON_GetObjectItem(body, "tiktok_on"))) g_set.tiktok_on = cJSON_IsTrue(x);
+    if (cJSON_IsString(x = cJSON_GetObjectItem(body, "tt_ingest")) &&
+        (!x->valuestring[0] || !strncmp(x->valuestring, "rtmp://", 7) || !strncmp(x->valuestring, "rtmps://", 8)))
+      snprintf(g_set.tt_ingest, sizeof g_set.tt_ingest, "%s", x->valuestring);
     if (cJSON_IsString(x = cJSON_GetObjectItem(body, "stream_dns"))) {
       if (net_set_dns_fallback(x->valuestring) != 0) {
         pthread_mutex_unlock(&g_smtx);
@@ -805,6 +912,7 @@ static void handle(const http_req_t *q, http_resp_t *r) {
     streamer_set_mic(g_set.mic_on);
     duck_settings(body);
     streamer_set_mic_levels((float)g_set.duck_db, (float)g_set.mic_gain_db);
+    streamer_set_game_gain((float)g_set.game_gain_db);
     streamer_set_duck_timing(g_set.attack_ms, g_set.hold_ms, g_set.release_ms, (float)g_set.voice_min_db);
     streamer_set_noise_removal(g_set.noise_removal);
     settings_save_locked();
@@ -820,17 +928,28 @@ static void handle(const http_req_t *q, http_resp_t *r) {
       twitch_vault_unlock(1);
       http_reply_json(r, 200, msg_json(1, "stream key saved (encrypted)"));
     }
-  } else if (post && !strcmp(q->path, "/api/youtube/streamkey")) {
+  } else if (post && (!strcmp(q->path, "/api/youtube/streamkey") ||
+                      !strcmp(q->path, "/api/facebook/streamkey") ||
+                      !strcmp(q->path, "/api/tiktok/streamkey"))) {
+    int is_yt = !strcmp(q->path, "/api/youtube/streamkey");
+    int is_fb = !strcmp(q->path, "/api/facebook/streamkey");
+    const char *file = is_yt ? YT_KEY_FILE : is_fb ? FB_KEY_FILE : TT_KEY_FILE;
+    volatile int *flag = is_yt ? &g_yt_key_set : is_fb ? &g_fb_key_set : &g_tt_key_set;
+    const char *label = is_yt ? "YouTube" : is_fb ? "Facebook Live" : "TikTok Live";
     const char *k = body ? jget(body, "key") : NULL;
+    char msg[128];
     if (k && !k[0]) {
-      yt_key_save("");
-      http_reply_json(r, 200, msg_json(1, "YouTube stream key removed"));
-    } else if (!k || strlen(k) < 10 || strlen(k) > 120 || strchr(k, ' ')) {
-      http_reply_json(r, 400, msg_json(0, "that doesn't look like a YouTube stream key"));
-    } else if (yt_key_save(k) != 0) {
+      secret_key_save(file, flag, "");
+      snprintf(msg, sizeof msg, "%s stream key removed", label);
+      http_reply_json(r, 200, msg_json(1, msg));
+    } else if (!k || strlen(k) < 10 || strlen(k) > 500 || strchr(k, ' ')) {
+      snprintf(msg, sizeof msg, "that doesn't look like a %s stream key", label);
+      http_reply_json(r, 400, msg_json(0, msg));
+    } else if (secret_key_save(file, flag, k) != 0) {
       http_reply_json(r, 500, msg_json(0, "could not save the key"));
     } else {
-      http_reply_json(r, 200, msg_json(1, "YouTube stream key saved (encrypted)"));
+      snprintf(msg, sizeof msg, "%s stream key saved (encrypted)", label);
+      http_reply_json(r, 200, msg_json(1, msg));
     }
   } else if (post && !strcmp(q->path, "/api/twitch/client")) {
     const char *c = body ? jget(body, "client_id") : NULL;
@@ -1057,6 +1176,7 @@ int main(void) {
   streamer_set_transitions(g_set.transitions);
   streamer_set_mic(g_set.mic_on);
   streamer_set_mic_levels((float)g_set.duck_db, (float)g_set.mic_gain_db);
+  streamer_set_game_gain((float)g_set.game_gain_db);
   streamer_set_duck_timing(g_set.attack_ms, g_set.hold_ms, g_set.release_ms, (float)g_set.voice_min_db);
   streamer_set_noise_removal(g_set.noise_removal);
   if (g_set.debug_log && g_set.debug_until > (long)time(NULL)) {
@@ -1080,13 +1200,16 @@ int main(void) {
   log_sync();
   boot_mark("4 settings loaded");
   {
-    char k[128];
-    g_yt_key_set = yt_key_load(k, sizeof k) == 0;
+    char k[512];
+    g_yt_key_set = secret_key_load(YT_KEY_FILE, k, sizeof k) == 0;
+    g_fb_key_set = secret_key_load(FB_KEY_FILE, k, sizeof k) == 0;
+    g_tt_key_set = secret_key_load(TT_KEY_FILE, k, sizeof k) == 0;
     memset(k, 0, sizeof k);
   }
-  slog("[boot] YouTube key %s\n", g_yt_key_set ? "found" : "not set");
+  slog("[boot] keys: YouTube %s, Facebook %s, TikTok %s\n", g_yt_key_set ? "found" : "not set",
+       g_fb_key_set ? "found" : "not set", g_tt_key_set ? "found" : "not set");
   log_sync();
-  boot_mark("5 YouTube key checked");
+  boot_mark("5 stream keys checked");
   if (http_server_start(PORT, handle) != 0) {
     notify("twitch-ng: port %d busy (already running?)", PORT);
     log_close();

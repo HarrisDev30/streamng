@@ -53,7 +53,7 @@ struct mic_mix {
   int out_set;
 
   /* settings */
-  float duck_lin, mic_gain;
+  float duck_lin, mic_gain, game_gain;
   float lim_g, lim_att, lim_rel; /* mic limiter gain and its attack/release coefficients */
   double limited_s;              /* time spent turning the voice down by over 1 dB */
   int muted;
@@ -166,6 +166,7 @@ mic_mix_t *mic_mix_new(void) {
   m->lim_rel = expf(-1.0f / (MIC_LIMIT_REL_MS * 0.001f * SR));
   mic_mix_set_timing(m, DEF_ATTACK_MS, DEF_HOLD_MS, DEF_RELEASE_MS, DEF_VOICE_MIN_DB);
   mic_mix_set(m, -12.0f, 8.0f, 0);
+  mic_mix_set_game_gain(m, 0.0f);
   mic_mix_reset(m);
   return m;
 }
@@ -224,6 +225,12 @@ void mic_mix_set(mic_mix_t *m, float duck_db, float mic_gain_db, int muted) {
   m->duck_lin = powf(10.0f, duck_db / 20.0f);
   m->mic_gain = powf(10.0f, mic_gain_db / 20.0f);
   m->muted = muted ? 1 : 0;
+}
+
+void mic_mix_set_game_gain(mic_mix_t *m, float game_gain_db) {
+  if (game_gain_db < -30) game_gain_db = -30;
+  if (game_gain_db > 6) game_gain_db = 6;
+  m->game_gain = powf(10.0f, game_gain_db / 20.0f);
 }
 
 void mic_mix_set_game_off(mic_mix_t *m, int off) { m->game_off = off ? 1 : 0; }
@@ -560,8 +567,8 @@ int mic_mix_pull(mic_mix_t *m, float *out, int max_frames) {
       r = mx[1] * m->game_g;
     } else if (m->muted) {
       m->duck = 1.0f;
-      l = gm[0] * m->game_g;
-      r = gm[1] * m->game_g;
+      l = gm[0] * m->game_gain * m->game_g;
+      r = gm[1] * m->game_gain * m->game_g;
     } else {
       float target = (m->voice_raw || m->hold > 0) ? m->duck_lin : 1.0f;
       float c = target < m->duck ? m->att : m->rel;
@@ -571,8 +578,8 @@ int mic_mix_pull(mic_mix_t *m, float *out, int max_frames) {
       float tg = pk > MIC_LIMIT ? MIC_LIMIT / pk : 1.0f;
       m->lim_g = tg + (m->lim_g - tg) * (tg < m->lim_g ? m->lim_att : m->lim_rel);
       if (m->lim_g < 0.891f) m->limited_s += 1.0 / SR; /* more than 1 dB down */
-      l = gm[0] * m->duck * m->game_g + vl * m->lim_g;
-      r = gm[1] * m->duck * m->game_g + vr * m->lim_g;
+      l = gm[0] * m->game_gain * m->duck * m->game_g + vl * m->lim_g;
+      r = gm[1] * m->game_gain * m->duck * m->game_g + vr * m->lim_g;
     }
     out[2 * i] = limit(l);
     out[2 * i + 1] = limit(r);

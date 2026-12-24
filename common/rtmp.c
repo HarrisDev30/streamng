@@ -43,7 +43,7 @@ struct rtmp {
   tls_t *tls;
   int dead;
   char err[160];
-  char app[128], tcurl[300];
+  char app[256], tcurl[512];
   uint32_t stream_id;
   uint64_t sent;
 

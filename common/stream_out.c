@@ -11,8 +11,15 @@
 #include <time.h>
 #include <unistd.h>
 
-#define CONGESTED_MS 1000  /* queued media beyond this drops video to the next key */
+#define CONGESTED_MS_DEFAULT 1000 /* queued media beyond this drops video to the next key */
 #define HARD_CAP_BYTES (24u << 20)
+static volatile int g_congested_ms = CONGESTED_MS_DEFAULT;
+
+void stream_out_set_congested_ms(int ms) {
+  if (ms < 250) ms = 250;
+  if (ms > 5000) ms = 5000;
+  g_congested_ms = ms;
+}
 
 typedef struct msg {
   struct msg *next;
@@ -29,7 +36,7 @@ typedef struct {
 } blob_t;
 
 struct stream_out {
-  char name[16], url[256], key[256];
+  char name[16], url[512], key[512];
   keyframe_fn want_key;
   void *ctx;
 
@@ -109,7 +116,7 @@ int stream_out_sink(void *p, int type, uint32_t ts, const uint8_t *body, size_t 
       so->st.video_dropped++;
       goto out;
     }
-    if (!so->drop_video && queue_ms_locked(so) > CONGESTED_MS && !is_key) {
+    if (!so->drop_video && queue_ms_locked(so) > g_congested_ms && !is_key) {
       so->drop_video = 1;
       so->st.video_dropped++;
       ask_key = 1;

@@ -17,6 +17,7 @@
 #include "stream_log.h"
 #include "stream_out.h"
 
+#include <math.h>
 #include <pthread.h>
 #include "thread.h"
 #include <stdio.h>
@@ -63,7 +64,9 @@ static volatile int g_mic_unavailable; /* profile 0 wouldn't open: game audio on
 static volatile int g_audio_live_profile = -1;
 static volatile int g_mic_dual;        /* game ducking on: mix and game feeds both open */
 static volatile int g_dual_unavailable;/* game feed wouldn't open beside the mix: plain PS5 mix */
-static volatile float g_duck_db = -12.0f, g_mic_gain_db = 8.0f;
+static volatile float g_duck_db = -12.0f, g_mic_gain_db = 8.0f, g_game_gain_db = 0.0f;
+static volatile int g_audio_kbps = 160;
+static volatile int g_reopen_wanted;
 static volatile int g_noise_removal; /* setting: RNNoise on the separated mic */
 static volatile int g_attack_ms = 20, g_hold_ms = 300, g_release_ms = 500;
 static volatile float g_voice_min_db = -60.0f;
@@ -322,7 +325,7 @@ static void emit_placeholder(long t) {
  * output is below 1440p (at 120 Hz often 1080p; 4K120 works on a Pro), and some games refuse; if 1080p opens
  * then, the whole stream stays 1080p from here (scenes too). Call with
  * g_cap_mtx held. */
-#define FALLBACK_MAX_KBPS 8000u /* 1080p's top rate on the page */
+#define FALLBACK_MAX_KBPS 12000u /* 1080p's top rate on the page */
 static stream_avcap_t *open_capture(void) {
   stream_avcap_t *c = stream_avcap_open(&g_cfg);
   if (!c && g_cfg.height > 1080) {
@@ -338,7 +341,7 @@ static stream_avcap_t *open_capture(void) {
       g_kbps = (long)(lo.bitrate / 1000u);
       g_hi = 0;
       g_res_fallback = 1;
-      av_mux_set_metadata(&g_mux, (int)lo.width, (int)lo.height, (int)lo.fps, lo.bitrate, 160000);
+      av_mux_set_metadata(&g_mux, (int)lo.width, (int)lo.height, (int)lo.fps, lo.bitrate, (uint32_t)g_audio_kbps * 1000u);
       slog("[video] the PS5 wouldn't capture %up (its video output must be at least that, also at 120 Hz, and some "
            "games refuse): streaming 1080p at %ld kbps\n", g_scfg.height, g_kbps);
     }
@@ -389,6 +392,19 @@ static void *video_thread(void *arg) {
     long t = now_ms() - g_t0;
 
     if (!g_paused) {
+      if (g_reopen_wanted) {
+        g_reopen_wanted = 0;
+        if (reopen_capture() == 0) {
+          av_mux_set_metadata(&g_mux, (int)g_cfg.width, (int)g_cfg.height, (int)g_cfg.fps, g_cfg.bitrate,
+                              (uint32_t)g_audio_kbps * 1000u);
+          need_key = 1;
+          next_key = t + KEY_EVERY_MS;
+        } else {
+          cap_dead = 1;
+          enter_pause("capture reopen failed after bitrate change");
+        }
+        continue;
+      }
       int w = brb_wanted(t);
       if (w) {
         g_brb_reason = w;
@@ -779,6 +795,7 @@ static void *audio_thread(void *arg) {
     if (dual && mx) {
       if (n2 >= 0) consecutive2 = 0;
       mic_mix_set(mx, g_duck_db, g_mic_gain_db, g_mic_muted);
+      mic_mix_set_game_gain(mx, g_game_gain_db);
       mic_mix_set_timing(mx, g_attack_ms, g_hold_ms, g_release_ms, g_voice_min_db);
       mic_mix_set_noise_removal(mx, g_noise_removal);
       mic_mix_push_mix(mx, info_counter(info), pcm, n);
@@ -805,6 +822,15 @@ static void *audio_thread(void *arg) {
       int cur = g_paused ? g_pause_audio : -1, tgt = g_fade_audio >= 0 ? g_fade_audio : cur;
       int on = tgt < 0 || tgt == SCENE_AUDIO_GAME; /* without the separated mic, "mic only" is silent */
       if (g_paused && g_fade_audio < 0 && cur != SCENE_AUDIO_GAME && g_again == 0.0f) continue;
+      if (g_game_gain_db != 0.0f) {
+        float gg = powf(10.0f, g_game_gain_db / 20.0f);
+        for (int i = 0; i < n * 2; i++) {
+          float v = pcm[i] * gg;
+          if (v > 1.0f) v = 1.0f;
+          else if (v < -1.0f) v = -1.0f;
+          pcm[i] = v;
+        }
+      }
       audio_gain(pcm, n, on);
     }
     av_mux_audio(&g_mux, now_ms() - g_t0, pcm, n);
@@ -874,10 +900,14 @@ static void *controller(void *arg) {
   (void)arg;
   pthread_t vt, at;
   g_kbps = g_scfg.bitrate_kbps;
+  g_audio_kbps = g_scfg.audio_kbps;
+  g_reopen_wanted = 0;
+  stream_out_set_congested_ms(g_scfg.congested_ms);
   /* 2160 is a capture test for now (settings API only): scenes stay 1080p */
-  int hi = g_scfg.height == 1440, uhd = g_scfg.height == 2160;
-  int fps = hi && g_test_hi30 ? 30 : 60;
-  g_cfg = (stream_avcap_cfg_t){uhd ? 3840u : hi ? 2560u : 1920u, uhd ? 2160u : hi ? 1440u : 1080u, (uint32_t)fps,
+  int hi = g_scfg.height == 1440, uhd = g_scfg.height == 2160, hd = g_scfg.height == 720;
+  int fps = (hi && g_test_hi30) ? 30 : (g_scfg.fps == 30) ? 30 : 60;
+  g_cfg = (stream_avcap_cfg_t){uhd ? 3840u : hi ? 2560u : hd ? 1280u : 1920u,
+                               uhd ? 2160u : hi ? 1440u : hd ? 720u : 1080u, (uint32_t)fps,
                                (uint32_t)g_kbps * 1000u, 0};
   stream_avcap_set_ra_override(hi && g_test_hi30 ? 165u : 0u);
   if (hi && g_test_hi30) slog("[stream] test: 1440p at 30 fps on profile 165\n");
@@ -886,8 +916,8 @@ static void *controller(void *arg) {
   char dests[80] = "";
   for (int i = 0; i < g_scfg.n_out; i++)
     snprintf(dests + strlen(dests), sizeof dests - strlen(dests), "%s%s", i ? " + " : "", g_scfg.out[i].name);
-  slog("[stream] starting: %ux%u@59.94 %ld kbps + AAC 160 kbps -> %s\n", g_cfg.width, g_cfg.height, g_kbps,
-       dests);
+  slog("[stream] starting: %ux%u@%s %ld kbps + AAC %d kbps -> %s\n", g_cfg.width, g_cfg.height,
+       fps == 30 ? "29.97" : "59.94", g_kbps, g_audio_kbps, dests);
 
   stream_out_t *so[STREAMER_MAX_OUT] = {0};
   int ok = 1;
@@ -909,7 +939,8 @@ static void *controller(void *arg) {
   for (int i = 0; i < g_sink_n; i++) g_out[i] = so[i];
   g_nout = g_sink_n;
   pthread_mutex_unlock(&g_out_mtx);
-  int rc = av_mux_init(&g_mux, fan_sink, NULL, g_cfg.width, g_cfg.height, g_cfg.fps, g_cfg.bitrate, 160000);
+  int rc = av_mux_init(&g_mux, fan_sink, NULL, g_cfg.width, g_cfg.height, g_cfg.fps, g_cfg.bitrate,
+                       (uint32_t)g_audio_kbps * 1000u);
   if (rc) {
     slog("[stream] FAILED: av_mux_init %d\n", rc);
     pthread_mutex_lock(&g_out_mtx);
@@ -943,12 +974,63 @@ static void *controller(void *arg) {
   thread_start(&vt, video_thread, NULL, STACK_WORK);
   thread_start(&at, audio_thread, NULL, STACK_AUDIO);
 
-  long next_stats = STATS_EVERY_MS;
+  long next_stats = STATS_EVERY_MS, next_dyn = 1000L, last_dyn_change = 0;
+  long prev_drops = 0;
+  int bad_sec = 0, good_sec = 0;
   while (!g_stop) {
     long t = now_ms() - g_t0;
     if (t >= next_stats) {
       stats("live", t);
       next_stats += STATS_EVERY_MS;
+    }
+    if (g_scfg.dynamic_bitrate && !g_paused && t >= next_dyn) {
+      next_dyn += 1000L;
+      long max_q = 0, drops = 0;
+      int any_up = 0;
+      for (int i = 0; i < g_sink_n; i++) {
+        stream_out_stats_t st;
+        stream_out_stats(so[i], &st);
+        if (st.connected) {
+          any_up = 1;
+          if (st.queue_ms > max_q) max_q = st.queue_ms;
+        }
+        drops += st.video_dropped;
+      }
+      long new_drops = drops - prev_drops;
+      prev_drops = drops;
+      if (any_up && (max_q > g_scfg.congested_ms / 2 || new_drops > 0)) {
+        bad_sec++;
+        good_sec = 0;
+      } else if (any_up && max_q < 150 && new_drops == 0) {
+        good_sec++;
+        bad_sec = 0;
+      } else {
+        bad_sec = 0;
+        good_sec = 0;
+      }
+      if (bad_sec >= 4 && t - last_dyn_change >= 15000L && g_kbps > 2500) {
+        long nk = (g_kbps * 3) / 4;
+        if (nk < 2500) nk = 2500;
+        if (nk < g_kbps) {
+          g_kbps = nk;
+          g_cfg.bitrate = (uint32_t)nk * 1000u;
+          g_reopen_wanted = 1;
+          last_dyn_change = t;
+          bad_sec = 0;
+          slog("[stream] dynamic bitrate: congestion (queue %ld ms), stepping down to %ld kbps\n", max_q, g_kbps);
+        }
+      } else if (good_sec >= 30 && t - last_dyn_change >= 15000L && g_kbps < g_scfg.bitrate_kbps) {
+        long nk = g_kbps + g_kbps / 4;
+        if (nk > g_scfg.bitrate_kbps) nk = g_scfg.bitrate_kbps;
+        if (nk > g_kbps) {
+          g_kbps = nk;
+          g_cfg.bitrate = (uint32_t)nk * 1000u;
+          g_reopen_wanted = 1;
+          last_dyn_change = t;
+          good_sec = 0;
+          slog("[stream] dynamic bitrate: connection healthy, stepping up to %ld kbps\n", g_kbps);
+        }
+      }
     }
     usleep(100 * 1000);
   }
@@ -980,7 +1062,11 @@ int streamer_start(const streamer_cfg_t *cfg) {
   if (cfg->n_out < 1 || cfg->n_out > STREAMER_MAX_OUT) return -2;
   g_scfg = *cfg;
   if (g_scfg.bitrate_kbps < 1000 || g_scfg.bitrate_kbps > STREAMER_MAX_KBPS) g_scfg.bitrate_kbps = 6000;
-  if (g_scfg.height != 1440 && g_scfg.height != 2160) g_scfg.height = 1080;
+  if (g_scfg.height != 720 && g_scfg.height != 1440 && g_scfg.height != 2160) g_scfg.height = 1080;
+  if (g_scfg.fps != 30) g_scfg.fps = 60;
+  if (g_scfg.audio_kbps != 128 && g_scfg.audio_kbps != 160 && g_scfg.audio_kbps != 192 && g_scfg.audio_kbps != 256)
+    g_scfg.audio_kbps = 160;
+  if (g_scfg.congested_ms < 250 || g_scfg.congested_ms > 5000) g_scfg.congested_ms = 1000;
   g_running = 1;
   if (thread_start(&g_ctl, controller, NULL, STACK_WORK) != 0) {
     g_running = 0;
@@ -1037,6 +1123,7 @@ void streamer_status(streamer_status_t *s) {
   }
   s->tls = s->connected && all_tls;
   s->frames = g_mux.v_frames;
+  s->encode_kbps = g_kbps;
   s->fps = t > 0 ? g_mux.v_frames * 1000.0 / t : 0;
   s->audio_s = g_mux.aus_out * 1024 / 48000.0;
   s->silence_chunks = g_mux.a_silence_chunks;
@@ -1088,6 +1175,11 @@ void streamer_set_duck_timing(int attack_ms, int hold_ms, int release_ms, float 
 void streamer_set_mic_levels(float duck_db, float mic_gain_db) {
   g_duck_db = duck_db;
   g_mic_gain_db = mic_gain_db;
+}
+void streamer_set_game_gain(float game_gain_db) {
+  if (game_gain_db < -30.0f) game_gain_db = -30.0f;
+  if (game_gain_db > 6.0f) game_gain_db = 6.0f;
+  g_game_gain_db = game_gain_db;
 }
 void streamer_set_auto_brb(int on) { g_brb_auto = on ? 1 : 0; }
 void streamer_set_noise_removal(int on) { g_noise_removal = on ? 1 : 0; }

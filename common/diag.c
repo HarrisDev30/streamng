@@ -185,7 +185,8 @@ static const char *ip_tag(const unsigned char ip[4], char *keep, size_t kcap) {
 
 static int host_allowed(const char *h, size_t len) {
   static const char *ok[] = {"twitch.tv", "live-video.net", "ttvnw.net", "jtvnw.net", "youtube.com", "google.com",
-                             "googleapis.com", "gstatic.com", "github.com", "githubusercontent.com", NULL};
+                             "googleapis.com", "gstatic.com", "facebook.com", "fbcdn.net", "tiktok.com", "tiktokv.com",
+                             "tiktokcdn.com", "byteoversea.com", "github.com", "githubusercontent.com", NULL};
   for (int i = 0; ok[i]; i++) {
     size_t l = strlen(ok[i]);
     if (len == l && ci_match(h, ok[i], l)) return 1;

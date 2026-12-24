@@ -5,21 +5,25 @@
 
 #include "scene_enc.h"
 
-#define STREAMER_MAX_OUT 2
+#define STREAMER_MAX_OUT 4
 
 /* One encode goes to every destination; each has its own connection, queue,
  * congestion handling and reconnects, so a slow one can't hold back another. */
 typedef struct {
-  char name[16];   /* "twitch", "youtube" (log lines and status) */
-  char url[256];   /* rtmps://ingest.global-contribute.live-video.net/app */
-  char key[160];   /* stream key (+ "?bandwidthtest=true" for a Twitch test); wiped after use */
+  char name[16];   /* "twitch", "youtube", "facebook", "tiktok" (log lines and status) */
+  char url[512];   /* rtmps://ingest.global-contribute.live-video.net/app */
+  char key[512];   /* stream key (+ "?bandwidthtest=true" for a Twitch test); wiped after use */
 } streamer_dest_t;
 
 typedef struct {
   streamer_dest_t out[STREAMER_MAX_OUT];
   int n_out;
   long bitrate_kbps;
-  int height; /* 1080, or 1440 (2560x1440; falls back to 1080 if the PS5 won't capture it); 2160 = capture test */
+  int height;          /* 720, 1080, or 1440 (2560x1440; falls back to 1080 if the PS5 won't capture it); 2160 = capture test */
+  int fps;             /* 30 or 60 (default 60) */
+  int audio_kbps;      /* AAC bitrate in kbps: 128, 160, 192, 256 (default 160) */
+  int congested_ms;    /* send-queue drop threshold in ms (default 1000; 400 = low latency) */
+  int dynamic_bitrate; /* 1 = OBS-style auto step-down on congestion */
 } streamer_cfg_t;
 #define STREAMER_MAX_KBPS 20000
 
@@ -49,6 +53,7 @@ typedef struct {
   int noise_removal;  /* (ducking) 1 removing background noise from the mic, 0 off, -1 couldn't start */
   float ns_load;      /* (ducking) its CPU time, % of one core */
   long uptime_s, frames, reconnects, video_dropped, queue_ms, silence_chunks, audio_errors, pauses;
+  long encode_kbps; /* current encoder target bitrate (may step down with dynamic_bitrate) */
   double fps, kbps, audio_s;
   char last_error[160];
   int height;       /* the stream's picture height now: 1080 or 1440 */
@@ -98,6 +103,8 @@ int streamer_mic_muted(void);
 int streamer_mic_unavailable(void); /* profile 0 wouldn't open; retrying */
 /* Ducking: game gain while you talk (dB, <= 0; 0 = off) and mic gain (dB). */
 void streamer_set_mic_levels(float duck_db, float mic_gain_db);
+/* Overall game audio gain (dB, -30 to +6; 0 = unity). */
+void streamer_set_game_gain(float game_gain_db);
 /* Ducking feel: fade down / hold / fade back up (ms), quietest level that counts as talking (dBFS). */
 void streamer_set_duck_timing(int attack_ms, int hold_ms, int release_ms, float voice_min_db);
 /* Remove background noise from the separated mic (RNNoise; default off). */

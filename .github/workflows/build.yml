@@ -1,0 +1,44 @@
+name: Build PS5 ELF
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            build-essential clang lld llvm meson ninja-build python3 curl unzip git ca-certificates
+
+      - name: Download PS5 Payload SDK
+        run: |
+          curl --fail --location --retry 3 \
+            https://github.com/ps5-payload-dev/sdk/releases/latest/download/ps5-payload-sdk.zip \
+            --output "$RUNNER_TEMP/ps5-payload-sdk.zip"
+          unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
+          echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
+          test -f "$RUNNER_TEMP/ps5-payload-sdk/toolchain/prospero.mk"
+
+      - name: Fetch and build third-party dependencies
+        run: sh tools/fetch-deps.sh
+
+      - name: Build twitch-ng ELFs
+        run: |
+          make -C twitch-ng
+          make -C twitch-ng PREVIEW=0
+
+      - name: Upload ELF artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: twitch-ng-elf
+          path: |
+            twitch-ng/*.elf
