@@ -132,7 +132,15 @@ a{color:#bf94ff}
       <button id="go" class="b pri big">Go live</button>
     </div>
     <div id="scenewrap" style="display:none">
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:6px">
+        <span class="muted" style="font-size:12px">On stream right now</span>
+        <span id="streamstate" class="pill live" style="font-size:11px">LIVE: Game</span>
+      </div>
       <div class="scenebar" id="scenebar"></div>
+      <div style="margin:6px 0 10px">
+        <label for="st_pause_scene" style="margin-top:0">Default pause / Home scene</label>
+        <select id="st_pause_scene"></select>
+      </div>
     </div>
     <button id="mute" class="b big" style="margin-bottom:8px;display:none">Mute mic</button>
     <div class="microw" id="microw" style="display:none"><span class="micdot" id="micdot"></span><span id="micword">mic</span><span class="micmeter"><i id="micbar"></i><b id="micthr" title="talk threshold"></b></span></div>
@@ -442,7 +450,18 @@ a{color:#bf94ff}
         <option value="silent">Nothing</option>
         <option value="mic">Only my mic (the game is muted)</option>
         <option value="game">The game (and my mic)</option>
+        <option value="bgm">Custom background music / sound (looped)</option>
       </select>
+      <div id="edbgmopts" style="display:none;margin-top:8px">
+        <div class="row">
+          <button class="b" id="edbgmbtn">Import audio&hellip;</button>
+          <input type="file" id="edbgm" accept="audio/*,.mp3,.wav,.ogg,.m4a" style="display:none">
+          <button class="b" id="edrmbgm" style="display:none">Remove audio</button>
+        </div>
+        <div class="muted" id="edbgmnote" style="margin-top:4px"></div>
+        <label for="edbgmvol">Music volume: <b id="edbgmvolv">50%</b></label>
+        <input type="range" id="edbgmvol" min="0.1" max="1" step="0.05" value="0.5">
+      </div>
       <div class="muted" style="margin-top:4px">"Only my mic" needs the mic on (Setup &rarr; Microphone); without it viewers hear nothing.</div>
     </div>
     <div class="card">
@@ -717,6 +736,8 @@ function renderScenes(){if(!S||!S.scenes)return;const sc=S.scenes,st=S.stream,se
   /* Stream tab: Game, built-in BRB, then your scenes */
   $('#scenewrap').style.display=st.running?'block':'none';
   const onscreen=st.paused?(st.scene||'brb'):'';
+  const ss=$('#streamstate');
+  if(ss){ss.textContent=st.paused?('PAUSED: '+sceneName(onscreen)):'LIVE: Game';ss.className='pill '+(st.paused?'paused':'live')}
   const tiles=[{id:'',name:'Game',icon:'&#9654;'},{id:'brb',name:'Be right back',icon:'&#10073;&#10073;'}].concat(list);
   const sig=JSON.stringify([tiles.map(t=>t.id+t.name+(t.updated||'')),sc.showing,onscreen]);
   if(sig!==scenesSig){scenesSig=sig;
@@ -735,6 +756,7 @@ function renderScenes(){if(!S||!S.scenes)return;const sc=S.scenes,st=S.stream,se
   const r=sc.rules,set=(id,html,val)=>{const el=$('#'+id);if(document.activeElement===el)return;if(el._h!==html){el.innerHTML=html;el._h=html}el.value=val};
   set('r_away',opts('Nothing: viewers see the Home screen'),se.auto_brb?r.away:'');
   set('r_blocked',opts(''),r.blocked);
+  set('st_pause_scene',opts(''),se.auto_brb?r.away:r.blocked);
   set('r_start',opts('Nothing: start on the game'),r.start);
   set('r_end',opts('Nothing: stop right away'),r.end);
   const sel=(id,v,lab)=>{const el=$('#'+id);if(document.activeElement===el)return;if(![...el.options].some(o=>o.value==v)){const o=document.createElement('option');o.value=v;o.textContent=lab;el.appendChild(o)}el.value=v};
@@ -743,6 +765,7 @@ function renderScenes(){if(!S||!S.scenes)return;const sc=S.scenes,st=S.stream,se
   $('#r_startmin').disabled=!r.start;$('#r_ends').disabled=!r.end}
 async function saveRules(body,msg){await act('/api/scenes/rules',body,msg);refresh()}
 $('#r_away').onchange=async()=>{const v=$('#r_away').value;await act('/api/settings',{auto_brb:!!v});if(v)await saveRules({away:v},'Leaving the game shows '+sceneName(v));else{toast('Home screen will be shown on stream');refresh()}};
+$('#st_pause_scene').onchange=async()=>{const v=$('#st_pause_scene').value;await act('/api/settings',{auto_brb:true});await saveRules({away:v,blocked:v},'Pause & Home scene set to '+sceneName(v))};
 $('#trans').onchange=()=>saveSet({transitions:$('#trans').checked},$('#trans').checked?'Fades on':'Fades off: instant cuts');
 $('#r_blocked').onchange=()=>saveRules({blocked:$('#r_blocked').value},'Saved');
 $('#r_start').onchange=()=>saveRules({start:$('#r_start').value},'Saved');
@@ -790,7 +813,11 @@ function clearEdMedia(){stopEdLoop();if(!ED)return;if(ED.previewVideo){try{ED.pr
   if(ED.videoUrl){URL.revokeObjectURL(ED.videoUrl);ED.videoUrl=''}ED.gifFrames=null;ED.gifTotalMs=0;ED.photo=null;ED.photoBlob=null;ED.videoFile=null}
 function drawEd(){drawScene(ectx,ED.layers,edBgSource());const t=ED.layers.texts[ED.sel];if(t){const b=textBox(t);ectx.save();ectx.strokeStyle='#9147ff';ectx.lineWidth=4;ectx.setLineDash([16,10]);ectx.strokeRect(b.x,b.y,b.w,b.h);ectx.restore()}}
 function syncEd(){const L=ED.layers,bg=L.bg,t=L.texts[ED.sel],hasBg=!!(ED.photo||ED.previewVideo||(ED.gifFrames&&ED.gifFrames.length));
-  $('#edaudio').value=ED.audio;$('#edc1').value=bg.c1;$('#edc2').value=bg.c2;$('#edangle').value=bg.angle;$('#edanglev').textContent=bg.angle+'°';
+  $('#edaudio').value=ED.audio;$('#edbgmopts').style.display=ED.audio==='bgm'?'':'none';
+  $('#edrmbgm').style.display=(ED.bgmPcm||ED.hasBgm)?'':'none';
+  $('#edbgmnote').textContent=ED.bgmName?('Loaded: '+ED.bgmName):(ED.hasBgm?'Using saved background music':'No audio imported yet');
+  $('#edbgmvol').value=ED.bgmVol||0.5;$('#edbgmvolv').textContent=Math.round((ED.bgmVol||0.5)*100)+'%';
+  $('#edc1').value=bg.c1;$('#edc2').value=bg.c2;$('#edangle').value=bg.angle;$('#edanglev').textContent=bg.angle+'°';
   $('#eddim').value=bg.dim;$('#eddimv').textContent=Math.round(bg.dim*100)+'%';
   $('#edc2').style.display=!hasBg&&bg.mode=='gradient'?'':'none';$('#edc1').style.display=hasBg?'none':'';$('#edgrad').style.display=!hasBg&&bg.mode=='gradient'?'':'none';
   $('#edphotoopts').style.display=hasBg?'':'none';$('#edcnote').textContent=ED.previewVideo?'Using your video':(ED.gifFrames&&ED.gifFrames.length>1?'Using your animated GIF':(hasBg?'Using your photo':''));
@@ -805,7 +832,23 @@ $$('[data-tpl]').forEach(b=>b.onclick=()=>{if(ED.layers.texts.length&&ED.dirty&&
   if(ED.photo||ED.previewVideo||ED.gifFrames){clearEdMedia();ED.photoRemoved=true}applyTpl(b.dataset.tpl);ED.dirty=false});
 const edSel=()=>ED.layers.texts[ED.sel];
 function edSet(f){f();ED.dirty=true;syncEd()}
-$('#edaudio').onchange=()=>{ED.audio=$('#edaudio').value};
+$('#edaudio').onchange=()=>{ED.audio=$('#edaudio').value;if(ED.audio!=='bgm'&&(ED.bgmPcm||ED.hasBgm)){ED.bgmPcm=null;ED.bgmName='';ED.hasBgm=false;ED.bgmRemoved=true}syncEd()};
+$('#edbgmbtn').onclick=()=>$('#edbgm').click();
+$('#edrmbgm').onclick=()=>{ED.bgmPcm=null;ED.bgmName='';ED.hasBgm=false;ED.bgmRemoved=true;ED.dirty=true;syncEd()};
+$('#edbgmvol').oninput=()=>{ED.bgmVol=+$('#edbgmvol').value;$('#edbgmvolv').textContent=Math.round(ED.bgmVol*100)+'%';if(ED.bgmBuf)rebuildBgmPcm()};
+function rebuildBgmPcm(){if(!ED||!ED.bgmBuf)return;const b=ED.bgmBuf,len=b.length,l=b.getChannelData(0),r=b.numberOfChannels>1?b.getChannelData(1):l;
+  const vol=ED.bgmVol||0.5,out=new Int16Array(len*2);
+  for(let i=0;i<len;i++){out[i*2]=Math.max(-32768,Math.min(32767,Math.round(l[i]*vol*32767)));out[i*2+1]=Math.max(-32768,Math.min(32767,Math.round(r[i]*vol*32767)))}
+  ED.bgmPcm=new Uint8Array(out.buffer)}
+$('#edbgm').onchange=async()=>{const f=$('#edbgm').files[0];$('#edbgm').value='';if(!f)return;
+  try{const ac=new (window.AudioContext||window.webkitAudioContext)();
+    const dec=await ac.decodeAudioData(await f.arrayBuffer());ac.close().catch(()=>{});
+    const maxS=180,dur=Math.min(dec.duration,maxS),frames=Math.max(1,Math.floor(dur*48000));
+    const off=new OfflineAudioContext(2,frames,48000),src=off.createBufferSource();
+    src.buffer=dec;src.connect(off.destination);src.start(0,0,dur);
+    ED.bgmBuf=await off.startRendering();ED.bgmName=f.name+' ('+Math.round(dur)+'s)';
+    ED.bgmRemoved=false;ED.dirty=true;rebuildBgmPcm();syncEd()}
+  catch(e){toast("Couldn't decode that audio file")}};
 $('#edc1').oninput=()=>edSet(()=>ED.layers.bg.c1=$('#edc1').value);
 $('#edc2').oninput=()=>edSet(()=>ED.layers.bg.c2=$('#edc2').value);
 $('#edangle').oninput=()=>edSet(()=>ED.layers.bg.angle=+$('#edangle').value);
@@ -949,9 +992,9 @@ ecv.onpointerdown=e=>{const p=cpos(e),T=ED.layers.texts;for(let i=T.length-1;i>=
 ecv.onpointermove=e=>{if(!drag)return;const t=edSel(),p=cpos(e);let x=Math.round(p.x-drag.dx),y=Math.round(p.y-drag.dy);
   if(Math.abs(x-SW/2)<24)x=SW/2;if(Math.abs(y-SH/2)<24)y=SH/2;t.x=Math.max(0,Math.min(SW,x));t.y=Math.max(0,Math.min(SH,y));ED.dirty=true;drawEd()};
 ecv.onpointerup=ecv.onpointercancel=()=>{drag=null};
-async function openEditor(id){stopEdLoop();ED={id:id||'',audio:'silent',layers:null,photo:null,photoBlob:null,videoFile:null,previewVideo:null,videoUrl:'',gifFrames:null,gifTotalMs:0,gifStart:0,photoRemoved:false,sel:0,dirty:false,tplName:''};
+async function openEditor(id){stopEdLoop();ED={id:id||'',audio:'silent',layers:null,photo:null,photoBlob:null,videoFile:null,previewVideo:null,videoUrl:'',gifFrames:null,gifTotalMs:0,gifStart:0,photoRemoved:false,bgmPcm:null,bgmBuf:null,bgmName:'',bgmVol:0.5,hasBgm:false,bgmRemoved:false,sel:0,dirty:false,tplName:''};
   $('#edname').value='';$('#edtitle').textContent=id?'Edit scene':'New scene';$('#eddelete').style.display=id?'':'none';
-  if(id){try{const m=await api('/api/scenes/get?id='+id);ED.audio=m.audio||'silent';$('#edname').value=m.name||'';
+  if(id){try{const m=await api('/api/scenes/get?id='+id);ED.audio=m.has_bgm?'bgm':(m.audio||'silent');ED.hasBgm=!!m.has_bgm;$('#edname').value=m.name||'';
       ED.layers=m.layers&&m.layers.bg?m.layers:null;if(m.has_bg){try{ED.photo=await loadImg('/api/scenes/bg?id='+id+'&v='+m.updated)}catch(e){}}}
     catch(e){toast(e.message);return}}
   if(!ED.layers){const keep=ED.photo;applyTpl(id?'Blank':'Starting soon');ED.photo=keep}
@@ -1086,8 +1129,10 @@ $('#edsave').onclick=async()=>{const b=$('#edsave'),id=ED.id||ED.newId;if(!id)re
     await upload(id,'yuv',yuv,p=>{if(!ED.videoFile)b.textContent='Uploading '+Math.round(p*100)+'%'});
     await upload(id,'thumb',thumb);
     if(ED.photoBlob)await upload(id,'bg',new Uint8Array(await ED.photoBlob.arrayBuffer()));
+    if(ED.bgmPcm)await upload(id,'bgm',ED.bgmPcm,p=>{b.textContent='Uploading audio '+Math.round(p*100)+'%'});
     b.textContent='Saving…';
-    const j=await api('/api/scenes/save',{id,name:$('#edname').value.trim(),audio:ED.audio,layers:ED.layers,bg:ED.photoBlob?'new':ED.photoRemoved?'none':'keep'});
+    const saveAudio=ED.audio==='bgm'?'silent':ED.audio;
+    const j=await api('/api/scenes/save',{id,name:$('#edname').value.trim(),audio:saveAudio,layers:ED.layers,bg:ED.photoBlob?'new':ED.photoRemoved?'none':'keep',bgm:ED.bgmPcm?'new':ED.bgmRemoved?'none':'keep'});
     toast(j.message||'Saved');closeEditor();refresh()}
   catch(e){toast(e.message)}finally{b.disabled=false;b.textContent='Save'}};
 

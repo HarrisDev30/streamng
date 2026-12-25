@@ -86,6 +86,8 @@ enum { SCENE_AUDIO_SILENT, SCENE_AUDIO_GAME, SCENE_AUDIO_MIC };
  * the scene comes on; ownership passes to the streamer like clip's. */
 void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, scene_clip_t *clip_hi, scene_clip_t *in_hi,
                         int audio, const char *id);
+/* Optional looping 48 kHz stereo int16 PCM file on SSD for a scene (NULL/"" = none). */
+void streamer_set_scene_bgm(int slot, const char *pcm_path);
 /* Fades between the game and scenes (default on). Off: hard cuts, as v7.3. */
 void streamer_set_transitions(int on);
 

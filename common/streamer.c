@@ -116,6 +116,7 @@ static struct {
   scene_clip_t *clip_hi, *in_hi; /* the same at 2560x1440, for 1440p streams (may be NULL) */
   int audio;
   char id[24];
+  char bgm_path[260];
   unsigned gen;
 } g_slot[STREAMER_SLOTS];
 static int g_ph_in;          /* playing the slot's fade-in clip (video thread only) */
@@ -158,6 +159,7 @@ static const scene_clip_t *slot_in(int slot) {
   return g_slot[slot].clip ? NULL : &g_builtin_in;
 }
 static volatile int g_pause_audio;      /* SCENE_AUDIO_* of the scene on screen */
+static volatile int g_pause_slot = -1;  /* active slot index when paused */
 
 static int slot_for(int reason) {
   return reason == 1 ? STREAMER_SLOT_MANUAL : reason == 2 ? STREAMER_SLOT_AWAY : STREAMER_SLOT_BLOCKED;
@@ -307,6 +309,7 @@ static void emit_placeholder(long t) {
     }
   }
   g_pause_audio = g_slot[slot].audio;
+  g_pause_slot = slot;
   snprintf(g_scene_on, sizeof g_scene_on, "%s", g_slot[slot].id);
   g_fade_audio = -1;
   int i = g_ph_idx;
@@ -809,7 +812,41 @@ static void *audio_thread(void *arg) {
       int k;
       while ((k = mic_mix_pull(mx, mixed, 4096)) > 0) {
         /* a silent scene up and the fade done: send nothing (the video thread fills silence) */
-        if (g_paused && g_fade_audio < 0 && cur == SCENE_AUDIO_SILENT && g_again == 0.0f) continue;
+        if (g_paused && g_fade_audio < 0 && cur == SCENE_AUDIO_SILENT && g_again == 0.0f) {
+          static FILE *bgm_fp;
+          static char bgm_cur[260];
+          char want_bgm[260] = "";
+          int sl = g_pause_slot;
+          if (sl >= 0 && sl < STREAMER_SLOTS) {
+            pthread_mutex_lock(&g_scene_mtx);
+            snprintf(want_bgm, sizeof want_bgm, "%s", g_slot[sl].bgm_path);
+            pthread_mutex_unlock(&g_scene_mtx);
+          }
+          if (want_bgm[0]) {
+            if (!bgm_fp || strcmp(bgm_cur, want_bgm) != 0) {
+              if (bgm_fp) fclose(bgm_fp);
+              bgm_fp = fopen(want_bgm, "rb");
+              snprintf(bgm_cur, sizeof bgm_cur, "%s", want_bgm);
+            }
+            if (bgm_fp && k <= 4096) {
+              int16_t raw[4096 * 2];
+              int got = (int)fread(raw, 4, (size_t)k, bgm_fp);
+              if (got < k) {
+                fseek(bgm_fp, 0, SEEK_SET);
+                if (got < k) got += (int)fread(raw + got * 2, 4, (size_t)(k - got), bgm_fp);
+              }
+              if (got > 0) {
+                for (int i = 0; i < got * 2; i++) mixed[i] = raw[i] / 32768.0f;
+                av_mux_audio(&g_mux, now_ms() - g_t0, mixed, got);
+              }
+            }
+          } else if (bgm_fp) {
+            fclose(bgm_fp);
+            bgm_fp = NULL;
+            bgm_cur[0] = 0;
+          }
+          continue;
+        }
         audio_gain(mixed, k, tgt != SCENE_AUDIO_SILENT);
         av_mux_audio(&g_mux, now_ms() - g_t0, mixed, k);
       }
@@ -821,7 +858,44 @@ static void *audio_thread(void *arg) {
     {
       int cur = g_paused ? g_pause_audio : -1, tgt = g_fade_audio >= 0 ? g_fade_audio : cur;
       int on = tgt < 0 || tgt == SCENE_AUDIO_GAME; /* without the separated mic, "mic only" is silent */
-      if (g_paused && g_fade_audio < 0 && cur != SCENE_AUDIO_GAME && g_again == 0.0f) continue;
+      if (g_paused && g_fade_audio < 0 && cur != SCENE_AUDIO_GAME && g_again == 0.0f) {
+        if (cur == SCENE_AUDIO_SILENT) {
+          static FILE *bgm_fp2;
+          static char bgm_cur2[260];
+          char want_bgm[260] = "";
+          int sl = g_pause_slot;
+          if (sl >= 0 && sl < STREAMER_SLOTS) {
+            pthread_mutex_lock(&g_scene_mtx);
+            snprintf(want_bgm, sizeof want_bgm, "%s", g_slot[sl].bgm_path);
+            pthread_mutex_unlock(&g_scene_mtx);
+          }
+          if (want_bgm[0] && n <= 4096) {
+            if (!bgm_fp2 || strcmp(bgm_cur2, want_bgm) != 0) {
+              if (bgm_fp2) fclose(bgm_fp2);
+              bgm_fp2 = fopen(want_bgm, "rb");
+              snprintf(bgm_cur2, sizeof bgm_cur2, "%s", want_bgm);
+            }
+            if (bgm_fp2) {
+              int16_t raw[4096 * 2];
+              float fbuf[4096 * 2];
+              int got = (int)fread(raw, 4, (size_t)n, bgm_fp2);
+              if (got < n) {
+                fseek(bgm_fp2, 0, SEEK_SET);
+                if (got < n) got += (int)fread(raw + got * 2, 4, (size_t)(n - got), bgm_fp2);
+              }
+              if (got > 0) {
+                for (int i = 0; i < got * 2; i++) fbuf[i] = raw[i] / 32768.0f;
+                av_mux_audio(&g_mux, now_ms() - g_t0, fbuf, got);
+              }
+            }
+          } else if (bgm_fp2) {
+            fclose(bgm_fp2);
+            bgm_fp2 = NULL;
+            bgm_cur2[0] = 0;
+          }
+        }
+        continue;
+      }
       if (g_game_gain_db != 0.0f) {
         float gg = powf(10.0f, g_game_gain_db / 20.0f);
         for (int i = 0; i < n * 2; i++) {
@@ -1216,4 +1290,11 @@ void streamer_set_scene(int slot, scene_clip_t *clip, scene_clip_t *in, scene_cl
   clip_drop(old_in);
   clip_drop(old_hi);
   clip_drop(old_in_hi);
+}
+
+void streamer_set_scene_bgm(int slot, const char *pcm_path) {
+  if (slot < 0 || slot >= STREAMER_SLOTS) return;
+  pthread_mutex_lock(&g_scene_mtx);
+  snprintf(g_slot[slot].bgm_path, sizeof g_slot[slot].bgm_path, "%s", pcm_path ? pcm_path : "");
+  pthread_mutex_unlock(&g_scene_mtx);
 }

@@ -23,6 +23,7 @@
 #define THUMB_MAX (64u << 10)
 #define META_MAX (64u << 10)
 #define CLIP_MAX (16u << 20)
+#define BGM_MAX (64u << 20)
 #define NAME_MAX_LEN 40
 
 static char g_dir[200];
@@ -156,6 +157,9 @@ static void apply_slot(int slot, const char *id) {
       scene_clip_t *hi = load_opt(phi), *hin = hi ? load_opt(phin) : NULL; /* 1440p, when made */
       cJSON *a = cJSON_GetObjectItem(m, "audio");
       streamer_set_scene(slot, c, in, hi, hin, audio_code(cJSON_IsString(a) ? a->valuestring : NULL), id);
+      char ppcm[260];
+      path_of(ppcm, sizeof ppcm, id, ".pcm");
+      streamer_set_scene_bgm(slot, exists(ppcm) ? ppcm : "");
       cJSON_Delete(m);
       return;
     }
@@ -165,6 +169,7 @@ static void apply_slot(int slot, const char *id) {
     slog("[scenes] %s can't be loaded; using the built-in clip\n", id);
   }
   streamer_set_scene(slot, NULL, NULL, NULL, NULL, SCENE_AUDIO_SILENT, "brb");
+  streamer_set_scene_bgm(slot, "");
 }
 
 static void apply_rules_locked(void) {
@@ -466,7 +471,7 @@ static void part(const http_req_t *q, http_resp_t *r) {
     http_reply_json(r, 400, msg(0, "bad upload"));
     return;
   }
-  size_t max = !strcmp(kind, "yuv") ? YUV_BYTES : !strcmp(kind, "scn") ? CLIP_MAX : !strcmp(kind, "bg") ? BG_MAX : !strcmp(kind, "thumb") ? THUMB_MAX : 0;
+  size_t max = !strcmp(kind, "yuv") ? YUV_BYTES : !strcmp(kind, "scn") ? CLIP_MAX : !strcmp(kind, "bgm") ? BGM_MAX : !strcmp(kind, "bg") ? BG_MAX : !strcmp(kind, "thumb") ? THUMB_MAX : 0;
   long off = strtol(offs, NULL, 10);
   if (!max || off < 0 || (size_t)off + q->body_len > max || !q->body_len) {
     http_reply_json(r, 400, msg(0, "bad upload part"));
@@ -504,8 +509,10 @@ static void save(cJSON *b, http_resp_t *r) {
   cJSON *layers = cJSON_GetObjectItem(b, "layers");
   x = cJSON_GetObjectItem(b, "bg");
   const char *bg = cJSON_IsString(x) ? x->valuestring : "keep";
+  x = cJSON_GetObjectItem(b, "bgm");
+  const char *bgm = cJSON_IsString(x) ? x->valuestring : "keep";
 
-  char pyuv[260], pscn[260], pscnp[260], pthumb[260], pthumbp[260], pbg[260], pbgp[260], pjson[260];
+  char pyuv[260], pscn[260], pscnp[260], pthumb[260], pthumbp[260], pbg[260], pbgp[260], ppcm[260], pbgmp[260], pjson[260];
   path_of(pyuv, sizeof pyuv, id, ".yuv.part");
   path_of(pscn, sizeof pscn, id, ".scn");
   path_of(pscnp, sizeof pscnp, id, ".scn.part");
@@ -513,6 +520,8 @@ static void save(cJSON *b, http_resp_t *r) {
   path_of(pthumbp, sizeof pthumbp, id, ".thumb.part");
   path_of(pbg, sizeof pbg, id, ".bg.jpg");
   path_of(pbgp, sizeof pbgp, id, ".bg.part");
+  path_of(ppcm, sizeof ppcm, id, ".pcm");
+  path_of(pbgmp, sizeof pbgmp, id, ".bgm.part");
   path_of(pjson, sizeof pjson, id, ".json");
 
   cJSON *old = load_meta(id);
@@ -641,6 +650,12 @@ static void save(cJSON *b, http_resp_t *r) {
     unlink(pbg);
     unlink(pbgp);
   }
+  if (!strcmp(bgm, "new")) {
+    if (exists(pbgmp)) rename(pbgmp, ppcm);
+  } else if (!strcmp(bgm, "none")) {
+    unlink(ppcm);
+    unlink(pbgmp);
+  }
 
   cJSON *m = cJSON_CreateObject();
   cJSON_AddStringToObject(m, "name", name);
@@ -649,6 +664,7 @@ static void save(cJSON *b, http_resp_t *r) {
   cJSON_AddNumberToObject(m, "key_kb", key_kb);
   cJSON_AddNumberToObject(m, "qp", qp);
   cJSON_AddBoolToObject(m, "has_bg", exists(pbg));
+  cJSON_AddBoolToObject(m, "has_bgm", exists(ppcm));
   if (layers) cJSON_AddItemReferenceToObject(m, "layers", layers);
   char *s = cJSON_PrintUnformatted(m);
   cJSON_Delete(m);
@@ -675,8 +691,8 @@ static void save(cJSON *b, http_resp_t *r) {
 }
 
 static void del(const char *id, http_resp_t *r) {
-  static const char *ext[] = {".json", ".scn", ".in.scn", ".1440.scn", ".1440.in.scn", ".yuv", ".jpg", ".bg.jpg",
-                              ".yuv.part", ".scn.part", ".thumb.part", ".bg.part"};
+  static const char *ext[] = {".json", ".scn", ".in.scn", ".1440.scn", ".1440.in.scn", ".yuv", ".jpg", ".bg.jpg", ".pcm",
+                              ".yuv.part", ".scn.part", ".thumb.part", ".bg.part", ".bgm.part"};
   char p[260];
   for (size_t i = 0; i < sizeof ext / sizeof *ext; i++) {
     path_of(p, sizeof p, id, ext[i]);
