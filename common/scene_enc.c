@@ -292,3 +292,143 @@ void scene_yuv_upscale(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw,
     }
   }
 }
+
+struct scene_stream_enc {
+  H264E_persist_t *enc;
+  H264E_scratch_t *scratch;
+  uint8_t *pic;
+  size_t ysz, csz;
+  int w, h, qp;
+  grow_t g;
+  uint32_t *off;
+  int frames, off_cap;
+};
+
+scene_stream_enc_t *scene_enc_begin(int w, int h, int qp, char *err, size_t errlen) {
+  if (w <= 0 || h <= 0 || (w & 1) || (h & 1) || w > 4096 || h > 2304) {
+    seterr(err, errlen, "bad picture size", w);
+    return NULL;
+  }
+  if (qp < 10) qp = 10;
+  if (qp > 44) qp = 44;
+
+  H264E_create_param_t cp;
+  memset(&cp, 0, sizeof cp);
+  cp.width = w;
+  cp.height = h;
+  cp.gop = SCENE_CLIP_FRAMES;
+  cp.const_input_flag = 1;
+
+  int sz_persist = 0, sz_scratch = 0;
+  int rc = H264E_sizeof(&cp, &sz_persist, &sz_scratch);
+  if (rc) { seterr(err, errlen, "encoder rejected the picture size", rc); return NULL; }
+
+  scene_stream_enc_t *e = calloc(1, sizeof *e);
+  if (!e) { seterr(err, errlen, "out of memory", 0); return NULL; }
+  e->w = w;
+  e->h = h;
+  e->qp = qp;
+  e->ysz = (size_t)w * h;
+  e->csz = e->ysz / 4;
+  e->off_cap = 256;
+  e->enc = malloc((size_t)sz_persist);
+  e->scratch = malloc((size_t)sz_scratch);
+  e->pic = malloc(e->ysz + 2 * e->csz);
+  e->off = calloc((size_t)e->off_cap, sizeof *e->off);
+  if (!e->enc || !e->scratch || !e->pic || !e->off) {
+    seterr(err, errlen, "out of memory", 0);
+    scene_enc_abort(e);
+    return NULL;
+  }
+  rc = H264E_init(e->enc, &cp);
+  if (rc) {
+    seterr(err, errlen, "encoder init failed", rc);
+    scene_enc_abort(e);
+    return NULL;
+  }
+  return e;
+}
+
+int scene_enc_push(scene_stream_enc_t *e, const uint8_t *i420, int is_key, int repeat, char *err, size_t errlen) {
+  if (!e || !i420) return -1;
+  if (repeat < 1) repeat = 1;
+  if (e->frames + repeat > 960) repeat = 960 - e->frames;
+  if (repeat <= 0) { seterr(err, errlen, "too many frames", e->frames); return -1; }
+
+  if (e->frames + repeat + 1 > e->off_cap) {
+    int cap = e->off_cap;
+    while (cap < e->frames + repeat + 1) cap *= 2;
+    uint32_t *no = realloc(e->off, (size_t)cap * sizeof *no);
+    if (!no) { seterr(err, errlen, "out of memory", 0); return -1; }
+    e->off = no;
+    e->off_cap = cap;
+  }
+
+  memcpy(e->pic, i420, e->ysz + 2 * e->csz);
+  H264E_io_yuv_t yuv;
+  yuv.yuv[0] = e->pic;
+  yuv.yuv[1] = e->pic + e->ysz;
+  yuv.yuv[2] = e->pic + e->ysz + e->csz;
+  yuv.stride[0] = e->w;
+  yuv.stride[1] = e->w / 2;
+  yuv.stride[2] = e->w / 2;
+
+  for (int r = 0; r < repeat; r++) {
+    H264E_run_param_t rp;
+    memset(&rp, 0, sizeof rp);
+    rp.encode_speed = 9;
+    rp.frame_type = (r == 0 && (e->frames == 0 || is_key)) ? H264E_FRAME_TYPE_KEY : H264E_FRAME_TYPE_P;
+    rp.qp_min = rp.qp_max = r == 0 ? e->qp : 51;
+    rp.desired_frame_bytes = 4 * 1024 * 1024;
+    uint8_t *coded = NULL;
+    int n = 0;
+    int rc = H264E_encode(e->enc, e->scratch, &rp, &yuv, &coded, &n);
+    if (rc) { seterr(err, errlen, "encoding failed", rc); return -1; }
+    if (e->g.len + sizeof AUD + (size_t)n > (15u << 20)) {
+      seterr(err, errlen, "clip too large", 0);
+      return -1;
+    }
+    e->off[e->frames++] = (uint32_t)e->g.len;
+    if (put(&e->g, AUD, sizeof AUD) || put(&e->g, coded, (size_t)n)) {
+      seterr(err, errlen, "out of memory", 0);
+      return -1;
+    }
+  }
+  return 0;
+}
+
+int scene_enc_finish(scene_stream_enc_t *e, scene_clip_t *out, char *err, size_t errlen) {
+  if (!e || !out) return -1;
+  memset(out, 0, sizeof *out);
+  if (e->frames < 1 || e->g.len < sizeof AUD + 5 || memcmp(e->g.buf + sizeof AUD, "\0\0\0\1\x67", 5)) {
+    seterr(err, errlen, "encoder produced no valid frames", e->frames);
+    scene_enc_abort(e);
+    return -1;
+  }
+  e->off[e->frames] = (uint32_t)e->g.len;
+  fix_sps(e->g.buf, e->off[1], (long)e->w * e->h > 1920L * 1088 ? 51 : 42);
+  out->data = e->g.buf;
+  out->size = e->g.len;
+  out->off = e->off;
+  out->frames = e->frames;
+  out->qp = e->qp;
+  out->key_bytes = (int)e->off[1];
+  e->g.buf = NULL;
+  e->off = NULL;
+  scene_enc_abort(e);
+  return 0;
+}
+
+void scene_enc_abort(scene_stream_enc_t *e) {
+  if (!e) return;
+  free(e->enc);
+  free(e->scratch);
+  free(e->pic);
+  free(e->g.buf);
+  free(e->off);
+  free(e);
+}
+
+int scene_enc_stream_frames(const scene_stream_enc_t *e) {
+  return e ? e->frames : 0;
+}

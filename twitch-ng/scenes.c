@@ -42,6 +42,8 @@ static char g_showing[8];    /* manual scene on screen ("" = game) */
 static unsigned g_show_gen;  /* bumps on every manual switch */
 static time_t g_start_until; /* timed start scene: back to the game then */
 static unsigned g_start_gen;
+static scene_stream_enc_t *g_senc;
+static char g_senc_id[8];
 
 /* ---------------- helpers ---------------- */
 
@@ -692,8 +694,103 @@ static void del(const char *id, http_resp_t *r) {
     apply_rules_locked();
   }
   if (!strcmp(g_showing, id)) show_locked("");
+  if (g_senc && !strcmp(g_senc_id, id)) {
+    scene_enc_abort(g_senc);
+    g_senc = NULL;
+    g_senc_id[0] = 0;
+  }
   slog("[scenes] %s deleted\n", id);
   http_reply_json(r, 200, msg(1, "Scene deleted"));
+}
+
+static void enc_begin(cJSON *b, http_resp_t *r) {
+  cJSON *x = cJSON_GetObjectItem(b, "id");
+  const char *id = cJSON_IsString(x) ? x->valuestring : NULL;
+  if (!valid_id(id)) { http_reply_json(r, 400, msg(0, "bad scene id")); return; }
+  if (g_senc) { scene_enc_abort(g_senc); g_senc = NULL; g_senc_id[0] = 0; }
+  x = cJSON_GetObjectItem(b, "qp");
+  int qp = cJSON_IsNumber(x) ? x->valueint : 28;
+  char err[128] = "";
+  g_senc = scene_enc_begin(W, H, qp, err, sizeof err);
+  if (!g_senc) { http_reply_json(r, 500, msg(0, err[0] ? err : "couldn't start encoder")); return; }
+  snprintf(g_senc_id, sizeof g_senc_id, "%s", id);
+  http_reply_json(r, 200, msg(1, "encoder ready"));
+}
+
+static void enc_frame(cJSON *b, http_resp_t *r) {
+  cJSON *x = cJSON_GetObjectItem(b, "id");
+  const char *id = cJSON_IsString(x) ? x->valuestring : NULL;
+  if (!valid_id(id) || !g_senc || strcmp(g_senc_id, id) != 0) {
+    http_reply_json(r, 409, msg(0, "encoder not active for this scene"));
+    return;
+  }
+  x = cJSON_GetObjectItem(b, "key");
+  int key = cJSON_IsBool(x) ? cJSON_IsTrue(x) : (cJSON_IsNumber(x) ? x->valueint != 0 : 0);
+  x = cJSON_GetObjectItem(b, "rep");
+  int rep = cJSON_IsNumber(x) ? x->valueint : 1;
+  char pyuv[260];
+  path_of(pyuv, sizeof pyuv, id, ".yuv.part");
+  if (file_size(pyuv) != (long)YUV_BYTES) {
+    http_reply_json(r, 400, msg(0, "missing frame data"));
+    return;
+  }
+  size_t n = 0;
+  char *yuv = slurp(pyuv, YUV_BYTES, &n);
+  unlink(pyuv);
+  char err[128] = "";
+  int rc = (yuv && n == YUV_BYTES) ? scene_enc_push(g_senc, (const uint8_t *)yuv, key, rep, err, sizeof err) : -1;
+  free(yuv);
+  if (rc < 0) {
+    scene_enc_abort(g_senc);
+    g_senc = NULL;
+    g_senc_id[0] = 0;
+    http_reply_json(r, 500, msg(0, err[0] ? err : "frame encoding failed"));
+    return;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddBoolToObject(j, "ok", 1);
+  cJSON_AddNumberToObject(j, "frames", scene_enc_stream_frames(g_senc));
+  char *s = cJSON_PrintUnformatted(j);
+  cJSON_Delete(j);
+  http_reply_json(r, 200, s);
+  free(s);
+}
+
+static void enc_end(cJSON *b, http_resp_t *r) {
+  cJSON *x = cJSON_GetObjectItem(b, "id");
+  const char *id = cJSON_IsString(x) ? x->valuestring : NULL;
+  if (!valid_id(id) || !g_senc || strcmp(g_senc_id, id) != 0) {
+    http_reply_json(r, 409, msg(0, "encoder not active for this scene"));
+    return;
+  }
+  scene_clip_t c;
+  char err[128] = "";
+  int rc = scene_enc_finish(g_senc, &c, err, sizeof err);
+  g_senc = NULL;
+  g_senc_id[0] = 0;
+  if (rc < 0) {
+    http_reply_json(r, 500, msg(0, err[0] ? err : "couldn't finish clip"));
+    return;
+  }
+  char pscnp[260];
+  path_of(pscnp, sizeof pscnp, id, ".scn.part");
+  int ok = write_clip(&c, pscnp) == 0;
+  int frames = c.frames;
+  size_t sz = c.size;
+  scene_clip_free(&c);
+  if (!ok) {
+    unlink(pscnp);
+    http_reply_json(r, 500, msg(0, "couldn't save clip"));
+    return;
+  }
+  cJSON *j = cJSON_CreateObject();
+  cJSON_AddBoolToObject(j, "ok", 1);
+  cJSON_AddNumberToObject(j, "frames", frames);
+  cJSON_AddNumberToObject(j, "size", (double)sz);
+  char *s = cJSON_PrintUnformatted(j);
+  cJSON_Delete(j);
+  http_reply_json(r, 200, s);
+  free(s);
 }
 
 int scenes_handle(const http_req_t *q, http_resp_t *r) {
@@ -749,6 +846,12 @@ int scenes_handle(const http_req_t *q, http_resp_t *r) {
   pthread_mutex_lock(&g_mtx);
   if (!strcmp(sub, "/save")) {
     save(b, r);
+  } else if (!strcmp(sub, "/enc_begin")) {
+    enc_begin(b, r);
+  } else if (!strcmp(sub, "/enc_frame")) {
+    enc_frame(b, r);
+  } else if (!strcmp(sub, "/enc_end")) {
+    enc_end(b, r);
   } else if (!strcmp(sub, "/delete")) {
     if (valid_id(bid)) del(bid, r);
     else http_reply_json(r, 400, msg(0, "bad scene id"));

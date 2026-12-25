@@ -49,4 +49,13 @@ int scene_clip_load(scene_clip_t *c, const char *path, size_t max_size);
  * scene's 1920x1080 picture to 2560x1440 for a 1440p stream. */
 void scene_yuv_upscale(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw, int dh);
 
+/* Incremental multi-frame encoder for moving scenes (GIF / video fallback
+ * when browser WebCodecs VideoEncoder is unavailable, e.g. over plain HTTP). */
+typedef struct scene_stream_enc scene_stream_enc_t;
+scene_stream_enc_t *scene_enc_begin(int w, int h, int qp, char *err, size_t errlen);
+int scene_enc_push(scene_stream_enc_t *e, const uint8_t *i420, int is_key, int repeat, char *err, size_t errlen);
+int scene_enc_finish(scene_stream_enc_t *e, scene_clip_t *out, char *err, size_t errlen);
+void scene_enc_abort(scene_stream_enc_t *e);
+int scene_enc_stream_frames(const scene_stream_enc_t *e);
+
 #endif
