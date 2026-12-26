@@ -769,7 +769,6 @@ static void enc_frame(cJSON *b, http_resp_t *r) {
   char *s = cJSON_PrintUnformatted(j);
   cJSON_Delete(j);
   http_reply_json(r, 200, s);
-  free(s);
 }
 
 static void enc_end(cJSON *b, http_resp_t *r) {
@@ -806,7 +805,6 @@ static void enc_end(cJSON *b, http_resp_t *r) {
   char *s = cJSON_PrintUnformatted(j);
   cJSON_Delete(j);
   http_reply_json(r, 200, s);
-  free(s);
 }
 
 int scenes_handle(const http_req_t *q, http_resp_t *r) {
